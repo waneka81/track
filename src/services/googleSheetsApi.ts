@@ -1433,11 +1433,14 @@ export function parseSheetsToTrips(
     }
 
     const whId = whConfig.id;
+    const rowTripCodeRaw = idxTripCode !== -1 ? (row[idxTripCode] || '').trim() : '';
     const plateKey = (rowPlateRaw || rowDriverRaw || 'ARMADA')
       .toUpperCase()
       .replace(/\s+/g, ' ')
       .trim();
-    const groupKey = `${whId}::${plateKey}`;
+    const groupKey = rowTripCodeRaw && rowTripCodeRaw !== '-'
+      ? `trip::${rowTripCodeRaw.toLowerCase()}`
+      : `${whId}::${plateKey}`;
 
     const rowDepDate =
       (idxDepartureDate !== -1 ? row[idxDepartureDate]?.trim() : '') || sjMeta?.tglCheckOut || '';

@@ -180,10 +180,6 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             <span className="font-mono font-semibold text-amber-300 tabular-nums shrink-0">
               {currentTimeText} WIB
             </span>
-            <span className="text-slate-500 shrink-0">·</span>
-            <span className="font-mono font-bold text-white tabular-nums shrink-0">
-              {trip.actualLoad} Unit
-            </span>
           </div>
         </div>
 

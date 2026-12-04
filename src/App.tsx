@@ -522,7 +522,9 @@ export default function App() {
         result.user,
         activeCfg
       );
-      if (!synced) {
+      if (synced) {
+        showToast(`✓ Jadwal berhasil dimuat otomatis untuk ${result.user.displayName || result.user.email}`);
+      } else {
         showToast(`✓ Akun Google terhubung (${result.user.email || result.user.displayName})`);
       }
     }
@@ -565,7 +567,9 @@ export default function App() {
         result.user,
         activeCfg
       );
-      if (!synced) {
+      if (synced) {
+        showToast(`✓ Masuk berhasil & jadwal otomatis dimuat!`);
+      } else {
         setIsSheetsModalOpen(true);
         showToast(`Selamat datang, ${result.user.displayName || result.user.email}!`);
       }

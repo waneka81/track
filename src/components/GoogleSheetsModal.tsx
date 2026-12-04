@@ -1171,31 +1171,7 @@ export const GoogleSheetsModal: React.FC<GoogleSheetsModalProps> = ({
                         </select>
                       </div>
 
-                      <div>
-                        <label className="block text-[10px] font-semibold text-slate-600 mb-1">
-                          Tab Daftar Unit (Opsional)
-                        </label>
-                        <select
-                          value={unitTab}
-                          onChange={(e) =>
-                            handleTabSelectionChange(
-                              jadwalTab,
-                              suratJalanTab,
-                              e.target.value,
-                              logTab,
-                              driverTab
-                            )
-                          }
-                          className="w-full px-2 py-1.5 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600"
-                        >
-                          <option value="">-- Tidak Dipakai --</option>
-                          {selectedMeta.sheets.map((s) => (
-                            <option key={s.sheetId} value={s.title}>
-                              {s.title}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
+
 
                       <div className="bg-emerald-50/80 border border-emerald-200 rounded-lg p-2 flex flex-col justify-between gap-1.5">
                         <div>
