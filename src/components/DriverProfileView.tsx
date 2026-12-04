@@ -1,267 +1,237 @@
 import React from 'react';
-import { DriverPerformance } from '../types/logistics';
-import {
-  ArrowLeft,
-  ShieldCheck,
-  Award,
-  Calendar,
-  FileCheck,
-  TrendingUp,
-  Clock,
-  Truck,
-  CheckCircle2,
-  AlertCircle,
-  Phone,
-  UserCheck,
-} from 'lucide-react';
+import { User } from 'firebase/auth';
+import { DeliveryTrip } from '../types/logistics';
+import { ArrowLeft, Phone, FileSpreadsheet, CheckCircle2, Truck } from 'lucide-react';
 
 interface DriverProfileViewProps {
-  performance: DriverPerformance;
+  activeTrip: DeliveryTrip;
+  allTrips: DeliveryTrip[];
+  googleUser: User | null;
   onBack: () => void;
+  onOpenSheetsSync: () => void;
 }
 
 export const DriverProfileView: React.FC<DriverProfileViewProps> = ({
-  performance,
+  activeTrip,
+  allTrips: rawTrips,
+  googleUser,
   onBack,
+  onOpenSheetsSync,
 }) => {
+  const normalizedDriver = activeTrip.driverName?.trim().toLowerCase() || '';
+  const normalizedPlate = activeTrip.vehiclePlate?.trim().toLowerCase() || '';
+  const hasValidDriver =
+    Boolean(normalizedDriver) &&
+    normalizedDriver !== '-' &&
+    normalizedDriver !== 'belum ada data driver';
+  const hasValidPlate = Boolean(normalizedPlate) && normalizedPlate !== '-';
+
+  const driverTrips = rawTrips.filter((t) => {
+    if (t.stops.length === 0) return false;
+    if (hasValidPlate && t.vehiclePlate.trim().toLowerCase() === normalizedPlate) {
+      return true;
+    }
+    if (hasValidDriver && t.driverName.trim().toLowerCase() === normalizedDriver) {
+      return true;
+    }
+    return t.id === activeTrip.id;
+  });
+
+  const totalStops = driverTrips.reduce((sum, t) => sum + t.stops.length, 0);
+  const completedStops = driverTrips.reduce(
+    (sum, t) => sum + t.stops.filter((s) => s.status === 'completed').length,
+    0
+  );
+  const totalUnits = driverTrips.reduce((sum, t) => sum + t.actualLoad, 0);
+  const deliveredUnits = driverTrips.reduce(
+    (sum, t) =>
+      sum +
+      t.stops
+        .filter((s) => s.status === 'completed')
+        .reduce((uSum, s) => uSum + s.qtyUnit, 0),
+    0
+  );
+
+  const displayName =
+    (activeTrip.driverName &&
+    activeTrip.driverName !== 'Belum ada data driver' &&
+    activeTrip.driverName !== '-'
+      ? activeTrip.driverName
+      : googleUser?.displayName) || 'Belum ada data driver';
+
+  const initials = displayName
+    .split(' ')
+    .map((w) => w[0])
+    .join('')
+    .slice(0, 2)
+    .toUpperCase();
+
   return (
-    <div className="max-w-6xl mx-auto px-2 py-3 sm:px-4 sm:py-6 space-y-3 sm:space-y-5 overflow-x-hidden">
+    <div className="w-full max-w-[1600px] mx-auto px-3 sm:px-5 lg:px-6 py-2.5 sm:py-4 space-y-2.5 sm:space-y-3.5 overflow-x-hidden">
       {/* Top Bar */}
-      <div className="flex items-center justify-between pb-2.5 border-b border-slate-200">
+      <div className="flex items-center justify-between pb-1.5 border-b border-slate-200">
         <button
           onClick={onBack}
-          className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700 hover:text-slate-900 cursor-pointer"
+          className="inline-flex items-center gap-1.5 text-xs sm:text-sm font-semibold text-slate-700 hover:text-slate-900 cursor-pointer"
         >
-          <ArrowLeft className="w-3.5 h-3.5 text-red-600" />
+          <ArrowLeft className="w-4 h-4 text-red-600" />
           <span>Kembali</span>
         </button>
 
         <span className="text-[11px] font-mono font-semibold text-slate-500">
-          ID: {performance.driverId}
+          {activeTrip.tripCode !== '-' ? activeTrip.tripCode : 'Profil Driver'}
         </span>
       </div>
 
-      {/* Main Profile Header Card */}
-      <div className="bg-white rounded-xl border border-slate-200 p-3 sm:p-5 shadow-sm">
-        <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 sm:gap-5">
-          <div className="flex items-center gap-3 sm:gap-4">
-            <div className="w-16 h-16 sm:w-20 sm:h-20 rounded-full overflow-hidden shrink-0 shadow-sm bg-slate-100 flex items-center justify-center aspect-square">
+      {/* Profile Card Compact */}
+      <div className="bg-white rounded-xl border border-slate-200 p-3 sm:p-4 shadow-sm">
+        <div className="flex items-center gap-3">
+          <div className="w-11 h-11 sm:w-13 sm:h-13 rounded-full overflow-hidden shrink-0 shadow-sm bg-slate-900 text-white font-bold text-sm flex items-center justify-center aspect-square">
+            {googleUser?.photoURL ? (
               <img
-                src={performance.photoUrl}
-                alt={performance.name}
+                src={googleUser.photoURL}
+                alt={displayName}
                 className="w-full h-full rounded-full object-cover aspect-square block"
               />
-            </div>
-            <div className="space-y-0.5 min-w-0">
-              <div className="flex items-center gap-2 flex-wrap">
-                <h1 className="text-base sm:text-xl font-extrabold text-slate-900 truncate">{performance.name}</h1>
-                <span className="bg-blue-100 text-blue-800 text-[10px] sm:text-xs font-bold px-2 py-0.2 rounded-full">
-                  Senior Fleet Captain
-                </span>
-              </div>
-              <p className="text-[11px] text-slate-500 truncate">
-                Divisi Distribusi Motor · PT Trans Motor Logistika
-              </p>
-              <div className="flex flex-wrap items-center gap-2 sm:gap-3 text-[10px] sm:text-xs text-slate-600 pt-0.5">
-                <span className="flex items-center gap-1">
-                  <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                  <span className="truncate">Double Decker Truck</span>
-                </span>
-                <span className="text-slate-300">·</span>
-                <span className="flex items-center gap-1">
-                  <Phone className="w-3 h-3 text-blue-600 shrink-0" />
-                  <span className="font-mono">+62 812-8891-4501</span>
-                </span>
-              </div>
-            </div>
+            ) : (
+              <span>{initials || 'DR'}</span>
+            )}
           </div>
+          <div className="space-y-1 min-w-0 flex-1">
+            {/* Baris 1: Nama Driver */}
+            <h1 className="text-base sm:text-lg font-extrabold text-slate-900 truncate leading-tight">
+              {displayName}
+            </h1>
 
-          <div className="w-full sm:w-auto flex items-center justify-between sm:justify-end gap-2 bg-slate-50 p-2 sm:p-3 rounded-lg border border-slate-200 shrink-0">
-            <span className="text-[10px] sm:text-[11px] text-slate-500 uppercase tracking-wider font-semibold block">
-              Rating Safety
-            </span>
-            <div className="flex items-center gap-1">
-              <span className="text-lg sm:text-xl font-extrabold text-slate-900 tabular-nums">
-                {performance.rating}
+            {/* Baris 2: Nopol Kendaraan & Nama Ekspedisi */}
+            <div className="flex items-center gap-1.5 min-w-0 text-[11px] sm:text-xs">
+              <span className="inline-flex items-center gap-1 font-mono font-bold text-slate-900 bg-amber-100 border border-amber-300 px-1.5 py-0.5 rounded text-[10px] sm:text-[11px] shrink-0 whitespace-nowrap leading-none">
+                <Truck className="w-3 h-3 text-red-600 shrink-0" />
+                <span>{activeTrip.vehiclePlate}</span>
               </span>
-              <span className="text-amber-500 text-base">★</span>
-              <span className="text-[10px] text-slate-500">/ 5.0</span>
+              <span className="text-slate-600 font-medium truncate">
+                {activeTrip.expeditionName}
+              </span>
             </div>
-          </div>
-        </div>
 
-        {/* Legal Credentials & Licensing Strip */}
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-2 sm:gap-4 mt-3 sm:mt-5 pt-3 sm:pt-4 border-t border-slate-100 text-xs">
-          <div className="p-2.5 sm:p-3 bg-slate-50 rounded-lg border border-slate-200 space-y-1">
-            <div className="flex items-center justify-between">
-              <span className="font-bold text-slate-800 flex items-center gap-1.5 text-[11px] sm:text-xs">
-                <FileCheck className="w-3.5 h-3.5 text-blue-600" />
-                <span>Lisensi Mengemudi (SIM)</span>
+            {/* Baris 3: Email & No Telp */}
+            <div className="flex items-center gap-1.5 min-w-0 text-[11px] sm:text-xs text-slate-600">
+              {googleUser?.email && (
+                <>
+                  <span className="text-emerald-700 font-medium truncate min-w-0">
+                    {googleUser.email}
+                  </span>
+                  <span className="text-slate-300 shrink-0">·</span>
+                </>
+              )}
+              <span className="inline-flex items-center gap-1 font-mono text-slate-700 shrink-0 whitespace-nowrap tabular-nums">
+                <Phone className="w-3 h-3 text-blue-600 shrink-0" />
+                <span>{activeTrip.driverPhone}</span>
               </span>
-              <span className="text-[9px] sm:text-[10px] font-bold text-emerald-700 bg-emerald-100 px-1.5 py-0.2 rounded">
-                AKTIF
-              </span>
-            </div>
-            <p className="font-semibold text-slate-900 text-xs">{performance.simType}</p>
-            <div className="flex justify-between text-[10px] sm:text-[11px] text-slate-500 pt-0.5">
-              <span>No. SIM: <strong className="font-mono text-slate-700">{performance.simNumber}</strong></span>
-              <span>Berlaku: <strong className="text-slate-800">{performance.simExpiry}</strong></span>
-            </div>
-          </div>
-
-          <div className="p-2.5 sm:p-3 bg-slate-50 rounded-lg border border-slate-200 space-y-1">
-            <div className="flex items-center justify-between">
-              <span className="font-bold text-slate-800 flex items-center gap-1.5 text-[11px] sm:text-xs">
-                <ShieldCheck className="w-3.5 h-3.5 text-indigo-600" />
-                <span>Sertifikasi KIR & Uji Emisi</span>
-              </span>
-              <span className="text-[9px] sm:text-[10px] font-bold text-emerald-700 bg-emerald-100 px-1.5 py-0.2 rounded">
-                LULUS
-              </span>
-            </div>
-            <p className="font-semibold text-slate-900 text-xs">{performance.kirExpiry}</p>
-            <div className="text-[10px] text-slate-500 pt-0.5">
-              <span>Uji pengereman & muatan 28-unit standar Dishub.</span>
             </div>
           </div>
         </div>
       </div>
 
-      {/* KPI Stats Strip */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-2 sm:gap-3 text-xs">
-        <div className="bg-white p-2.5 sm:p-3.5 rounded-xl border border-slate-200 shadow-sm">
-          <span className="text-slate-500 block text-[10px] sm:text-xs font-medium">On-Time (OTD)</span>
-          <span className="text-xl sm:text-2xl font-extrabold text-emerald-600 tabular-nums mt-0.5 block">
-            {performance.onTimeDeliveryRate}%
+      {/* Driver Scoped Stats Strip Compact */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-2 text-xs">
+        <div className="bg-white p-2.5 rounded-xl border border-slate-200 shadow-sm">
+          <span className="text-slate-500 block text-[11px] font-medium">Trip Aktif</span>
+          <span className="text-lg sm:text-xl font-extrabold text-slate-900 tabular-nums mt-0.5 block leading-tight">
+            {driverTrips.length} Trip
           </span>
-          <span className="text-[10px] text-slate-500 mt-0.5 block">6 bulan terakhir</span>
         </div>
 
-        <div className="bg-white p-2.5 sm:p-3.5 rounded-xl border border-slate-200 shadow-sm">
-          <span className="text-slate-500 block text-[10px] sm:text-xs font-medium">Unit Terkirim</span>
-          <span className="text-xl sm:text-2xl font-extrabold text-slate-900 tabular-nums mt-0.5 block">
-            {performance.totalUnitsDelivered.toLocaleString()} <span className="text-xs font-semibold text-slate-500">Unit</span>
+        <div className="bg-white p-2.5 rounded-xl border border-slate-200 shadow-sm">
+          <span className="text-slate-500 block text-[11px] font-medium">Dealer Selesai</span>
+          <span className="text-lg sm:text-xl font-extrabold text-emerald-600 tabular-nums mt-0.5 block leading-tight">
+            {completedStops} / {totalStops}
           </span>
-          <span className="text-[10px] text-slate-500 mt-0.5 block truncate">Dealer authorized</span>
         </div>
 
-        <div className="bg-white p-2.5 sm:p-3.5 rounded-xl border border-slate-200 shadow-sm">
-          <span className="text-slate-500 block text-[10px] sm:text-xs font-medium">Total Trip Selesai</span>
-          <span className="text-xl sm:text-2xl font-extrabold text-blue-600 tabular-nums mt-0.5 block">
-            {performance.totalTripsCompleted} <span className="text-xs font-semibold text-slate-500">Trip</span>
+        <div className="bg-white p-2.5 rounded-xl border border-slate-200 shadow-sm">
+          <span className="text-slate-500 block text-[11px] font-medium">Unit Terkirim</span>
+          <span className="text-lg sm:text-xl font-extrabold text-blue-600 tabular-nums mt-0.5 block leading-tight">
+            {deliveredUnits} / {totalUnits}
           </span>
-          <span className="text-[10px] text-slate-500 mt-0.5 block truncate">Multi-stop rute</span>
         </div>
 
-        <div className="bg-white p-2.5 sm:p-3.5 rounded-xl border border-slate-200 shadow-sm">
-          <span className="text-slate-500 block text-[10px] sm:text-xs font-medium">Zero Accident</span>
-          <span className="text-xl sm:text-2xl font-extrabold text-indigo-600 tabular-nums mt-0.5 block">
-            {performance.zeroAccidentDays} <span className="text-xs font-semibold text-slate-500">Hari</span>
+        <div className="bg-white p-2.5 rounded-xl border border-slate-200 shadow-sm">
+          <span className="text-slate-500 block text-[11px] font-medium">Gudang Aktif</span>
+          <span className="text-base sm:text-lg font-extrabold text-slate-900 tabular-nums mt-0.5 block leading-tight truncate">
+            {activeTrip.originDepo.name.replace('Gudang ', '')}
           </span>
-          <span className="text-[10px] text-emerald-600 font-semibold mt-0.5 block truncate">Keselamatan Prima</span>
+          <span className="text-[10px] text-slate-500 block truncate">
+            Berangkat: {activeTrip.originDepo.departureTime}
+          </span>
         </div>
       </div>
 
-      {/* Monthly Performance: Mobile compact list + Desktop table */}
+      {/* Ringkasan Pengiriman Driver */}
       <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
-        <div className="p-3 sm:p-4 border-b border-slate-200 bg-slate-50/50">
+        <div className="px-3 py-2 border-b border-slate-200 bg-slate-50/50 flex items-center justify-between gap-2">
           <h2 className="text-xs sm:text-sm font-bold text-slate-900">
-            Riwayat Tren Kinerja Bulanan
+            Rekap Pengiriman Driver
           </h2>
-          <p className="text-[10px] sm:text-xs text-slate-500 mt-0.5">
-            Rekapitulasi ritase pengiriman dan ketepatan waktu serah terima unit.
-          </p>
+          <button
+            type="button"
+            onClick={onOpenSheetsSync}
+            className="text-[11px] sm:text-xs font-semibold text-emerald-700 hover:text-emerald-800 cursor-pointer flex items-center gap-1"
+          >
+            <FileSpreadsheet className="w-3.5 h-3.5" />
+            <span>Sinkronkan</span>
+          </button>
         </div>
 
-        {/* Mobile View: No horizontal scrolling */}
-        <div className="block sm:hidden divide-y divide-slate-100">
-          {performance.performanceHistory.map((h, i) => (
-            <div key={i} className="p-2.5 flex items-center justify-between text-xs">
-              <div>
-                <span className="font-bold text-slate-900 text-xs block">{h.month}</span>
-                <span className="text-[10px] text-slate-500 font-mono">
-                  {h.trips} Trip · {h.units} Unit
-                </span>
-              </div>
-              <div className="text-right">
-                <span className="text-xs font-mono font-bold text-emerald-600 block">
-                  {h.otdRate}% OTD
-                </span>
-                <span className="text-[9px] font-semibold text-emerald-700 bg-emerald-50 px-1.5 py-0.2 rounded border border-emerald-200">
-                  Target Tercapai
-                </span>
-              </div>
-            </div>
-          ))}
-        </div>
-
-        {/* Desktop View: Full Table */}
-        <div className="hidden sm:block overflow-x-auto">
-          <table className="w-full text-left border-collapse text-xs">
-            <thead>
-              <tr className="bg-slate-100/75 border-b border-slate-200 text-slate-600 font-semibold uppercase tracking-wider text-[11px]">
-                <th className="py-2.5 px-3">Periode Bulan</th>
-                <th className="py-2.5 px-3">Jumlah Trip Distribusi</th>
-                <th className="py-2.5 px-3">Total Unit Motor</th>
-                <th className="py-2.5 px-3">On-Time Delivery (OTD)</th>
-                <th className="py-2.5 px-3">Status Pencapaian</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100 font-medium">
-              {performance.performanceHistory.map((h, i) => (
-                <tr key={i} className="hover:bg-slate-50">
-                  <td className="py-2.5 px-3 font-bold text-slate-800">{h.month}</td>
-                  <td className="py-2.5 px-3 font-mono">{h.trips} Trip</td>
-                  <td className="py-2.5 px-3 font-mono font-bold text-slate-900">{h.units} Unit</td>
-                  <td className="py-2.5 px-3 font-mono font-bold text-emerald-600">{h.otdRate}%</td>
-                  <td className="py-2.5 px-3">
-                    <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
-                      <CheckCircle2 className="w-3 h-3 text-emerald-600" />
-                      Memenuhi Target
-                    </span>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </div>
-
-      {/* Recent Trips Log */}
-      <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
-        <div className="p-3 sm:p-4 border-b border-slate-200 bg-slate-50/50">
-          <h2 className="text-xs sm:text-sm font-bold text-slate-900">
-            Log Perjalanan Pengiriman Terakhir
-          </h2>
-        </div>
-
-        <div className="divide-y divide-slate-100">
-          {performance.recentDeliveries.map((trip, idx) => (
-            <div key={idx} className="p-2.5 sm:p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 sm:gap-3 text-xs">
-              <div className="min-w-0">
-                <div className="flex items-center gap-1.5">
-                  <span className="font-mono font-bold text-red-600 text-xs">{trip.tripCode}</span>
-                  <span className="text-slate-300">·</span>
-                  <span className="text-slate-500 font-medium text-[11px]">{trip.date}</span>
-                </div>
-                <p className="text-slate-800 font-medium mt-0.5 text-xs truncate">{trip.route}</p>
-              </div>
-
-              <div className="flex items-center justify-between sm:justify-end gap-3 pt-1 sm:pt-0 border-t sm:border-t-0 border-slate-100">
-                <span className="font-mono font-bold text-slate-900 text-xs">{trip.units} Unit Motor</span>
-                <span
-                  className={`px-2 py-0.5 rounded text-[10px] sm:text-[11px] font-bold ${
-                    trip.otdStatus === 'Tepat Waktu'
-                      ? 'bg-emerald-100 text-emerald-800'
-                      : 'bg-amber-100 text-amber-800'
-                  }`}
+        {driverTrips.length === 0 ? (
+          <div className="p-5 text-center space-y-2 text-xs text-slate-500">
+            <p>Belum ada data pengiriman untuk driver ini.</p>
+            <button
+              type="button"
+              onClick={onOpenSheetsSync}
+              className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-lg cursor-pointer"
+            >
+              Hubungkan Google Sheet
+            </button>
+          </div>
+        ) : (
+          <div className="divide-y divide-slate-100">
+            {driverTrips.map((t) => {
+              const done = t.stops.filter((s) => s.status === 'completed').length;
+              return (
+                <div
+                  key={t.id}
+                  className="px-3 py-2 flex items-center justify-between gap-2 text-xs"
                 >
-                  {trip.otdStatus}
-                </span>
-              </div>
-            </div>
-          ))}
-        </div>
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <span className="font-mono font-bold text-red-600">{t.tripCode}</span>
+                      <span className="text-slate-300">·</span>
+                      <span className="font-semibold text-slate-800 truncate">{t.originDepo.name}</span>
+                      {t.date && (
+                        <>
+                          <span className="text-slate-300">·</span>
+                          <span className="text-slate-500 text-[11px]">{t.date}</span>
+                        </>
+                      )}
+                    </div>
+                    <p className="text-[11px] text-slate-600 truncate">
+                      {t.driverName} ({t.vehiclePlate}) · {t.stops.length} Dealer
+                    </p>
+                  </div>
+
+                  <div className="flex items-center gap-2 shrink-0">
+                    <span className="font-mono font-bold text-slate-900">{t.actualLoad} Unit</span>
+                    <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 font-semibold text-[11px]">
+                      <CheckCircle2 className="w-3 h-3" />
+                      {done}/{t.stops.length}
+                    </span>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
       </div>
     </div>
   );

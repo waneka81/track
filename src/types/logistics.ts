@@ -23,6 +23,7 @@ export interface GeotagInfo {
 export interface HandoverConfirmation {
   timestamp: string;
   confirmedDate: string;
+  confirmedIsoDate?: string;
   confirmedTime: string;
   recipientName: string;
   recipientRole: string;
@@ -37,6 +38,7 @@ export interface DealerStop {
   orderIndex: number;
   dealerCode: string;
   dealerName: string;
+  dealerCity?: string;
   dealerAddress: string;
   dealerPhone: string;
   picName: string;
@@ -54,13 +56,31 @@ export interface DealerStop {
   confirmation?: HandoverConfirmation;
 }
 
-export interface OriginDepo {
+export type WarehouseId = 'baros' | 'karawang' | 'cirebon';
+
+export interface WarehouseConfig {
+  id: WarehouseId;
   code: string;
   name: string;
   address: string;
   coordinates: [number, number];
+  areaTitle: string;
+  coverageCities: string[];
+  areaDescription: string;
+}
+
+export interface OriginDepo {
+  warehouseId?: WarehouseId;
+  code: string;
+  name: string;
+  address: string;
+  coordinates: [number, number];
+  departureDate?: string;
   departureTime: string;
   status: 'departed' | 'pending';
+  areaDescription?: string;
+  checkoutLocation?: GeotagInfo;
+  checkoutPhotoUrl?: string;
 }
 
 export interface DeliveryTrip {
@@ -86,6 +106,9 @@ export interface DeliveryTrip {
 
 export interface FleetTruck {
   id: string;
+  warehouseId?: WarehouseId;
+  warehouseName?: string;
+  areaCoverage?: string;
   plateNumber: string;
   driverName: string;
   driverPhone: string;

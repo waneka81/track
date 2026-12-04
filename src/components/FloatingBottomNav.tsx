@@ -1,90 +1,126 @@
 import React from 'react';
-import { FileText, Map as MapIcon, Truck, Shield } from 'lucide-react';
+import { Home, FileText, Map as MapIcon, Truck, Shield, Search } from 'lucide-react';
+import { UserRole } from '../types/logistics';
 
 interface FloatingBottomNavProps {
   currentTab: 'dashboard' | 'detail' | 'map' | 'fleet' | 'profile' | 'public';
-  onNavigate: (tab: 'detail' | 'map' | 'fleet' | 'profile') => void;
+  userRole: UserRole;
+  onNavigate: (tab: 'dashboard' | 'detail' | 'map' | 'fleet' | 'profile' | 'public') => void;
 }
 
 export const FloatingBottomNav: React.FC<FloatingBottomNavProps> = ({
   currentTab,
+  userRole,
   onNavigate,
 }) => {
-  const navItems = [
-    {
-      id: 'detail' as const,
-      label: 'Detail',
-      icon: FileText,
-      isActive: currentTab === 'detail',
-    },
-    {
-      id: 'map' as const,
-      label: 'Peta',
-      icon: MapIcon,
-      isActive: currentTab === 'map',
-    },
-    {
-      id: 'fleet' as const,
-      label: 'Truk',
-      icon: Truck,
-      isActive: currentTab === 'fleet',
-    },
-    {
-      id: 'profile' as const,
-      label: 'Profil',
-      icon: Shield,
-      isActive: currentTab === 'profile',
-    },
-  ];
+  const navItems =
+    userRole === 'public'
+      ? [
+          {
+            id: 'public' as const,
+            label: 'Lacak',
+            icon: Search,
+            isActive: currentTab === 'public',
+          },
+          {
+            id: 'map' as const,
+            label: 'Peta',
+            icon: MapIcon,
+            isActive: currentTab === 'map',
+          },
+        ]
+      : [
+          {
+            id: 'dashboard' as const,
+            label: 'Beranda',
+            icon: Home,
+            isActive: currentTab === 'dashboard',
+          },
+          {
+            id: 'detail' as const,
+            label: 'Detail',
+            icon: FileText,
+            isActive: currentTab === 'detail',
+          },
+          {
+            id: 'map' as const,
+            label: 'Peta',
+            icon: MapIcon,
+            isActive: currentTab === 'map',
+          },
+          ...(userRole === 'admin'
+            ? [
+                {
+                  id: 'fleet' as const,
+                  label: 'Truk',
+                  icon: Truck,
+                  isActive: currentTab === 'fleet',
+                },
+              ]
+            : []),
+          {
+            id: 'profile' as const,
+            label: 'Profil',
+            icon: Shield,
+            isActive: currentTab === 'profile',
+          },
+          {
+            id: 'public' as const,
+            label: 'Lacak',
+            icon: Search,
+            isActive: currentTab === 'public',
+          },
+        ];
+
+  const gridColsClass =
+    navItems.length === 2
+      ? 'grid-cols-2'
+      : navItems.length === 5
+      ? 'grid-cols-5'
+      : 'grid-cols-6';
 
   return (
-    <div
+    <nav
       role="navigation"
-      aria-label="Navigasi Menu Cepat"
-      className="fixed bottom-2 sm:bottom-4 left-1/2 -translate-x-1/2 w-[calc(100%-1.25rem)] max-w-lg z-[1000] pointer-events-auto select-none"
+      aria-label="Navigasi Menu Bawah"
+      className="shrink-0 w-full bg-white border-t border-slate-200 z-[1000] select-none shadow-[0_-2px_10px_rgba(15,23,42,0.05)]"
     >
-      <div className="bg-white/95 backdrop-blur-md rounded-2xl border border-slate-200/90 shadow-[0_8px_30px_rgb(0,0,0,0.14)] p-1.5 sm:p-2">
-        <div className="grid grid-cols-4 gap-1.5 sm:gap-2">
-          {navItems.map((item) => {
-            const Icon = item.icon;
-            const active = item.isActive;
+      <div className={`w-full max-w-[1600px] mx-auto grid ${gridColsClass} h-14 px-1 sm:px-4`}>
+        {navItems.map((item) => {
+          const Icon = item.icon;
+          const active = item.isActive;
 
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => onNavigate(item.id)}
-                className={`py-1.5 sm:py-2 px-1 rounded-xl transition-all flex flex-col items-center justify-center gap-1 group cursor-pointer border ${
-                  active
-                    ? 'bg-red-50/90 border-red-300 ring-2 ring-red-500/20 shadow-xs'
-                    : 'bg-slate-50/90 hover:bg-red-50/70 active:bg-red-100/60 border-slate-200/80 hover:border-red-200'
+          return (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => onNavigate(item.id)}
+              className="relative flex flex-col items-center justify-center gap-0.5 min-h-[44px] cursor-pointer transition-colors hover:bg-slate-50 active:bg-slate-100"
+              title={`Buka Menu ${item.label}`}
+            >
+              {/* Indikator aktif menempel di tepi atas bar ala Tokopedia */}
+              <span
+                className={`absolute top-0 h-[3px] w-7 sm:w-8 rounded-b-full transition-opacity duration-150 ${
+                  active ? 'bg-red-600 opacity-100' : 'opacity-0'
                 }`}
-                title={`Buka Menu ${item.label}`}
+              />
+              <Icon
+                className={`w-[19px] h-[19px] sm:w-[20px] sm:h-[20px] transition-colors ${
+                  active ? 'text-red-600' : 'text-slate-500'
+                }`}
+                strokeWidth={active ? 2.4 : 1.9}
+              />
+              <span
+                className={`text-[10px] sm:text-[11px] leading-none tracking-tight whitespace-nowrap transition-colors ${
+                  active ? 'font-bold text-red-600' : 'font-medium text-slate-600'
+                }`}
               >
-                {/* Icon box merah */}
-                <div
-                  className={`w-7 h-7 sm:w-8 sm:h-8 rounded-lg bg-red-600 text-white flex items-center justify-center font-bold shrink-0 shadow-xs group-hover:scale-105 transition-transform ${
-                    active ? 'ring-2 ring-red-400 ring-offset-1' : ''
-                  }`}
-                >
-                  <Icon className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
-                </div>
-
-                {/* Tulisan nama menu dibawah icon */}
-                <span
-                  className={`text-[11px] sm:text-xs text-center leading-tight transition-colors ${
-                    active
-                      ? 'font-extrabold text-red-600'
-                      : 'font-bold text-slate-800 group-hover:text-red-600'
-                  }`}
-                >
-                  {item.label}
-                </span>
-              </button>
-            );
-          })}
-        </div>
+                {item.label}
+              </span>
+            </button>
+          );
+        })}
       </div>
-    </div>
+    </nav>
   );
 };

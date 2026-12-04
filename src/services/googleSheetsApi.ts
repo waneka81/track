@@ -1,0 +1,3689 @@
+import {
+  DeliveryTrip,
+  DealerStop,
+  DeliveryStatus,
+  HandoverConfirmation,
+  GeotagInfo,
+  MotorcycleUnit,
+  WarehouseId,
+} from '../types/logistics';
+import {
+  WAREHOUSE_LIST,
+  resolveWarehouseByCity,
+  createEmptyTripForWarehouse,
+  formatCleanWarehouseName,
+} from '../data/warehouses';
+import { computeLeadTimeFromCheckout } from '../utils/formatDuration';
+
+export interface DriveSpreadsheetFile {
+  id: string;
+  name: string;
+  modifiedTime?: string;
+  webViewLink?: string;
+  shared?: boolean;
+}
+
+export interface SheetTabInfo {
+  sheetId: number;
+  title: string;
+  columnCount?: number;
+  rowCount?: number;
+}
+
+export interface SpreadsheetMetadata {
+  spreadsheetId: string;
+  title: string;
+  locale?: string;
+  sheets: SheetTabInfo[];
+}
+
+export interface SheetConnectionConfig {
+  spreadsheetId: string;
+  spreadsheetTitle: string;
+  webViewLink?: string;
+  jadwalSheet: string;
+  suratJalanSheet?: string;
+  unitSheet: string;
+  logSheet: string;
+  driverSheet?: string;
+  vehiclePlateFilter?: string;
+  lastSyncedAt?: string;
+}
+
+export interface DriverMappingRecord {
+  email: string;
+  driverName: string;
+  driverPhone: string;
+  vehiclePlate: string;
+  expeditionName: string;
+  warehouseName: string;
+  role: 'driver' | 'admin';
+  status: 'aktif' | 'nonaktif';
+}
+
+export class GoogleAuthExpiredError extends Error {
+  constructor(message = 'Sesi Google berakhir. Silakan login kembali.') {
+    super(message);
+    this.name = 'GoogleAuthExpiredError';
+  }
+}
+
+export function extractSpreadsheetId(input: string): string {
+  const trimmed = input.trim();
+  const match = trimmed.match(/\/spreadsheets\/d\/([a-zA-Z0-9-_]+)/);
+  if (match && match[1]) {
+    return match[1];
+  }
+  return trimmed;
+}
+
+function quoteSheetName(sheetName: string): string {
+  const escaped = sheetName.replace(/'/g, "''");
+  return `'${escaped}'`;
+}
+
+function columnIndexToLetter(colIdxZeroBased: number): string {
+  let temp = colIdxZeroBased + 1;
+  let letter = '';
+  while (temp > 0) {
+    const rem = (temp - 1) % 26;
+    letter = String.fromCharCode(65 + rem) + letter;
+    temp = Math.floor((temp - rem - 1) / 26);
+  }
+  return letter;
+}
+
+async function googleFetch(url: string, accessToken: string, init?: RequestInit) {
+  const res = await fetch(url, {
+    ...init,
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+      'Content-Type': 'application/json',
+      ...(init?.headers || {}),
+    },
+  });
+
+  if (res.status === 401) {
+    throw new GoogleAuthExpiredError('Token Google kedaluwarsa. Silakan Sign in with Google ulang.');
+  }
+
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const apiMsg = data?.error?.message || `Permintaan Google API gagal (${res.status})`;
+    throw new Error(apiMsg);
+  }
+  return data;
+}
+
+export async function listDriveSpreadsheets(
+  accessToken: string
+): Promise<DriveSpreadsheetFile[]> {
+  const query = encodeURIComponent(
+    "mimeType='application/vnd.google-apps.spreadsheet' and trashed=false"
+  );
+  const fields = encodeURIComponent('files(id,name,modifiedTime,webViewLink,shared)');
+  const url = `https://www.googleapis.com/drive/v3/files?q=${query}&orderBy=modifiedTime%20desc&pageSize=30&includeItemsFromAllDrives=true&supportsAllDrives=true&fields=${fields}`;
+
+  const data = await googleFetch(url, accessToken);
+  return (data.files || []) as DriveSpreadsheetFile[];
+}
+
+export async function getSpreadsheetMetadata(
+  accessToken: string,
+  spreadsheetIdInput: string
+): Promise<SpreadsheetMetadata> {
+  const spreadsheetId = extractSpreadsheetId(spreadsheetIdInput);
+  const fields = encodeURIComponent(
+    'spreadsheetId,properties(title,locale),sheets.properties(sheetId,title,gridProperties)'
+  );
+  const url = `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(
+    spreadsheetId
+  )}?fields=${fields}`;
+
+  const data = await googleFetch(url, accessToken);
+  return {
+    spreadsheetId: data.spreadsheetId || spreadsheetId,
+    title: data.properties?.title || 'Spreadsheet Tanpa Judul',
+    locale: data.properties?.locale || undefined,
+    sheets: (data.sheets || []).map((s: any) => ({
+      sheetId: s.properties?.sheetId ?? 0,
+      title: s.properties?.title || 'Sheet1',
+      columnCount: s.properties?.gridProperties?.columnCount,
+      rowCount: s.properties?.gridProperties?.rowCount,
+    })),
+  };
+}
+
+export async function readSheetValues(
+  accessToken: string,
+  spreadsheetId: string,
+  sheetTitle: string
+): Promise<string[][]> {
+  const range = encodeURIComponent(quoteSheetName(sheetTitle));
+  const url = `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(
+    spreadsheetId
+  )}/values/${range}`;
+  const data = await googleFetch(url, accessToken);
+  return (data.values || []) as string[][];
+}
+
+export async function readTripSheetValues(
+  accessToken: string,
+  spreadsheetId: string,
+  sheetTitle: string
+): Promise<string[][]> {
+  const range = encodeURIComponent(quoteSheetName(sheetTitle));
+  const baseUrl = `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(
+    spreadsheetId
+  )}/values/${range}`;
+  const [formattedRes, formulaRes] = await Promise.all([
+    googleFetch(baseUrl, accessToken),
+    googleFetch(`${baseUrl}?valueRenderOption=FORMULA`, accessToken).catch(() => null),
+  ]);
+
+  const rows = (formattedRes.values || []) as string[][];
+  const formulaRows = (formulaRes?.values || []) as string[][];
+  if (rows.length === 0 || formulaRows.length === 0) {
+    return rows;
+  }
+
+  return rows.map((row, rIdx) => {
+    const fRow = formulaRows[rIdx];
+    if (!fRow) return row;
+    const maxLen = Math.max(row.length, fRow.length);
+    const merged: string[] = [];
+    for (let c = 0; c < maxLen; c++) {
+      const fVal = typeof fRow[c] === 'string' ? fRow[c] : '';
+      if (fVal && /^=\s*(HYPERLINK|IMAGE)\s*\(/i.test(fVal)) {
+        merged[c] = fVal;
+      } else {
+        merged[c] = row[c] !== undefined ? String(row[c]) : fVal ? String(fVal) : '';
+      }
+    }
+    return merged;
+  });
+}
+
+const DRIVE_PHOTO_FOLDER_NAME = 'DAMTrack_Foto_Pengiriman';
+let cachedPhotoFolderId: string | null = null;
+
+function extractDriveFileId(rawUrl: string): string | null {
+  if (!rawUrl) return null;
+  const dMatch = rawUrl.match(/\/d\/([a-zA-Z0-9_-]+)/);
+  if (dMatch?.[1]) return dMatch[1];
+  const idMatch = rawUrl.match(/[?&]id=([a-zA-Z0-9_-]+)/);
+  if (idMatch?.[1]) return idMatch[1];
+  return null;
+}
+
+export function extractPhotoUrlFromSheetCell(cellValue?: string): string {
+  const raw = (cellValue || '').trim();
+  if (!raw) return '';
+  if (raw.startsWith('data:image/')) return raw;
+
+  const urls = raw.match(/https?:\/\/[^\s"';)]+/gi) || [];
+  for (const u of urls) {
+    const fileId = extractDriveFileId(u);
+    if (fileId) {
+      return `https://drive.google.com/thumbnail?id=${fileId}&sz=w800`;
+    }
+  }
+  if (urls.length > 0 && urls[0]) return urls[0];
+  return '';
+}
+
+function usesSemicolonFormulaLocale(locale?: string): boolean {
+  if (!locale) return false;
+  const lower = locale.toLowerCase();
+  return (
+    lower.startsWith('id') ||
+    lower.startsWith('in') ||
+    lower.startsWith('de') ||
+    lower.startsWith('fr') ||
+    lower.startsWith('nl') ||
+    lower.startsWith('es') ||
+    lower.startsWith('pt') ||
+    lower.startsWith('it')
+  );
+}
+
+export function buildSheetPhotoCellValue(
+  rawOrViewUrl: string,
+  imageUrl?: string,
+  locale?: string
+): string {
+  const trimmed = (rawOrViewUrl || '').trim();
+  if (!trimmed && !imageUrl) return '';
+  if (trimmed.startsWith('data:image/')) return '';
+
+  const fileId = extractDriveFileId(trimmed) || (imageUrl ? extractDriveFileId(imageUrl) : null);
+  const resolvedViewUrl = fileId
+    ? `https://drive.google.com/file/d/${fileId}/view`
+    : trimmed;
+  const resolvedImgUrl =
+    imageUrl ||
+    (fileId
+      ? `https://drive.google.com/thumbnail?id=${fileId}&sz=w800`
+      : /^https?:\/\//i.test(trimmed)
+      ? trimmed
+      : '');
+
+  if (!resolvedImgUrl) return resolvedViewUrl;
+  const sep = usesSemicolonFormulaLocale(locale) ? ';' : ',';
+  const safeView = resolvedViewUrl.replace(/"/g, '""');
+  const safeImg = resolvedImgUrl.replace(/"/g, '""');
+  return `=HYPERLINK("${safeView}"${sep} IMAGE("${safeImg}"))`;
+}
+
+function dataUrlToBlobParts(dataUrl: string): { mimeType: string; bytes: Uint8Array } {
+  const match = dataUrl.match(/^data:([^;]+);base64,(.+)$/);
+  if (!match) {
+    throw new Error('Format data URL foto tidak valid.');
+  }
+  const mimeType = match[1] || 'image/jpeg';
+  const binStr = atob(match[2]);
+  const bytes = new Uint8Array(binStr.length);
+  for (let i = 0; i < binStr.length; i++) {
+    bytes[i] = binStr.charCodeAt(i);
+  }
+  return { mimeType, bytes };
+}
+
+async function ensureDrivePhotoFolder(accessToken: string): Promise<string | undefined> {
+  if (cachedPhotoFolderId) {
+    try {
+      const checkRes = await fetch(
+        `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(
+          cachedPhotoFolderId
+        )}?fields=id,trashed`,
+        { headers: { Authorization: `Bearer ${accessToken}` } }
+      );
+      if (checkRes.ok) {
+        const info = await checkRes.json();
+        if (info?.id && !info?.trashed) {
+          return info.id;
+        }
+      }
+    } catch {
+      cachedPhotoFolderId = null;
+    }
+  }
+
+  const q = encodeURIComponent(
+    `name='${DRIVE_PHOTO_FOLDER_NAME}' and mimeType='application/vnd.google-apps.folder' and trashed=false`
+  );
+  const listRes = await fetch(
+    `https://www.googleapis.com/drive/v3/files?q=${q}&fields=files(id,name)&pageSize=5`,
+    { headers: { Authorization: `Bearer ${accessToken}` } }
+  );
+  if (listRes.status === 401) {
+    throw new GoogleAuthExpiredError('Token Google kedaluwarsa. Silakan Sign in with Google ulang.');
+  }
+  if (listRes.status === 403) {
+    throw new Error(
+      'Izin simpan ke Google Drive belum aktif di sesi login Anda. Putuskan koneksi Google di menu Sync lalu Sign in with Google ulang.'
+    );
+  }
+  if (listRes.ok) {
+    const listData = await listRes.json().catch(() => ({}));
+    if (listData?.files?.[0]?.id) {
+      cachedPhotoFolderId = listData.files[0].id;
+      return cachedPhotoFolderId || undefined;
+    }
+  }
+
+  const createRes = await googleFetch(
+    'https://www.googleapis.com/drive/v3/files?fields=id',
+    accessToken,
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        name: DRIVE_PHOTO_FOLDER_NAME,
+        mimeType: 'application/vnd.google-apps.folder',
+      }),
+    }
+  );
+  cachedPhotoFolderId = createRes.id || null;
+  return cachedPhotoFolderId || undefined;
+}
+
+export async function uploadPhotoToGoogleDrive(
+  accessToken: string,
+  photoDataUrlOrLink: string,
+  fileName: string
+): Promise<{ fileId: string; viewUrl: string; imageUrl: string } | null> {
+  const raw = (photoDataUrlOrLink || '').trim();
+  if (!raw) return null;
+
+  if (/^https?:\/\//i.test(raw)) {
+    const existingId = extractDriveFileId(raw);
+    if (existingId) {
+      return {
+        fileId: existingId,
+        viewUrl: `https://drive.google.com/file/d/${existingId}/view`,
+        imageUrl: `https://drive.google.com/thumbnail?id=${existingId}&sz=w800`,
+      };
+    }
+    return { fileId: '', viewUrl: raw, imageUrl: raw };
+  }
+
+  const { mimeType, bytes } = dataUrlToBlobParts(raw);
+  const folderId = await ensureDrivePhotoFolder(accessToken);
+
+  const safeName = fileName.replace(/[^a-zA-Z0-9._-]+/g, '_');
+  const metadataBlob = new Blob(
+    [
+      JSON.stringify({
+        name: safeName,
+        mimeType,
+        ...(folderId ? { parents: [folderId] } : {}),
+      }),
+    ],
+    { type: 'application/json' }
+  );
+  const fileBuffer = new ArrayBuffer(bytes.byteLength);
+  new Uint8Array(fileBuffer).set(bytes);
+  const fileBlob = new Blob([fileBuffer], { type: mimeType });
+  const form = new FormData();
+  form.append('metadata', metadataBlob);
+  form.append('file', fileBlob);
+
+  const uploadRes = await fetch(
+    'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,webViewLink',
+    {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+      },
+      body: form,
+    }
+  );
+
+  if (uploadRes.status === 401) {
+    throw new GoogleAuthExpiredError('Token Google kedaluwarsa. Silakan Sign in with Google ulang.');
+  }
+  const uploadData = await uploadRes.json().catch(() => ({}));
+  if (!uploadRes.ok) {
+    if (uploadRes.status === 403) {
+      throw new Error(
+        'Izin simpan foto ke Google Drive belum aktif. Putuskan sesi Google lalu Sign in with Google ulang.'
+      );
+    }
+    throw new Error(uploadData?.error?.message || `Gagal mengunggah foto ke Google Drive (${uploadRes.status}).`);
+  }
+
+  const fileId: string = uploadData.id;
+  try {
+    await fetch(
+      `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}/permissions`,
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          role: 'reader',
+          type: 'anyone',
+        }),
+      }
+    );
+  } catch {
+    // Non-fatal if organization domain restricts public sharing
+  }
+
+  return {
+    fileId,
+    viewUrl: `https://drive.google.com/file/d/${fileId}/view`,
+    imageUrl: `https://drive.google.com/thumbnail?id=${fileId}&sz=w800`,
+  };
+}
+
+async function setPhotoRowHeights(
+  accessToken: string,
+  spreadsheetId: string,
+  sheetId: number,
+  zeroBasedRowIndices: number[],
+  pixelSize = 68
+): Promise<void> {
+  if (zeroBasedRowIndices.length === 0) return;
+  const requests = Array.from(new Set(zeroBasedRowIndices)).map((idx) => ({
+    updateDimensionProperties: {
+      range: {
+        sheetId,
+        dimension: 'ROWS',
+        startIndex: idx,
+        endIndex: idx + 1,
+      },
+      properties: { pixelSize },
+      fields: 'pixelSize',
+    },
+  }));
+  await googleFetch(
+    `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(spreadsheetId)}:batchUpdate`,
+    accessToken,
+    {
+      method: 'POST',
+      body: JSON.stringify({ requests }),
+    }
+  ).catch(() => {});
+}
+
+export const JADWAL_HEADERS = [
+  'Trip_Code',
+  'Tanggal',
+  'Nama_Driver',
+  'No_Telp_Driver',
+  'No_Pol',
+  'Ekspedisi',
+  'Gudang',
+  'Tgl_Berangkat',
+  'Waktu_Berangkat',
+  'Koordinat_CheckOut',
+  'Foto_CheckOut',
+  'Tgl_Serah_Terima',
+  'Waktu_Serah_Terima',
+  'Koordinat_Serah_Terima',
+  'Waktu_Tempuh',
+  'Nama_Penerima',
+  'Jabatan_Penerima',
+  'Catatan',
+  'Foto_Serah_Terima',
+  'Urutan_Stop',
+  'Kode_Dealer',
+  'Nama_Dealer',
+  'Alamat_Dealer',
+  'No_Surat_Jalan',
+  'Tgl_Surat_Jalan',
+  'No_Sales_Order',
+  'Tgl_Sales_Order',
+  'Qty_Unit',
+  'Status',
+  'ETA',
+];
+
+export const SURAT_JALAN_HEADERS = [
+  'No_Surat_Jalan',
+  'Tgl Surat Jalan',
+  'No_Sales_Order',
+  'Tgl_Sales_Order',
+  'Kode_Dealer',
+  'Nama_Dealer',
+  'Qty_Unit',
+  'Status',
+  'Tgl Check Out',
+  'Waktu Check Out',
+  'Tgl Terima',
+  'Waktu Terima',
+  'Lead Time',
+];
+
+export const UNIT_HEADERS = [
+  'No_Surat_Jalan',
+  'Kode_Motor',
+  'Tipe_Motor',
+  'Warna',
+  'No_Mesin',
+  'No_Rangka',
+  'Status_Unit',
+];
+
+export const MASTER_DRIVER_HEADERS = [
+  'Email_Google',
+  'Nama_Driver',
+  'No_Telp',
+  'No_Pol',
+  'Ekspedisi',
+  'Gudang_Asal',
+  'Role',
+  'Status_Akun',
+];
+
+function getLocalTodayIsoDate(): string {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+function extractReceiveDate(confirmation?: HandoverConfirmation): string {
+  if (!confirmation) return '';
+  if (confirmation.confirmedIsoDate) return confirmation.confirmedIsoDate;
+  const isoMatch = confirmation.timestamp?.match(/\d{4}-\d{2}-\d{2}/);
+  if (isoMatch) return isoMatch[0];
+  return getLocalTodayIsoDate();
+}
+
+function buildJadwalRowsFromTrips(trips: DeliveryTrip[], locale?: string): string[][] {
+  const rows: string[][] = [JADWAL_HEADERS];
+  trips.forEach((trip) => {
+    const cleanWarehouse = formatCleanWarehouseName(trip.originDepo.name);
+    const checkoutPhotoCell = trip.originDepo.checkoutPhotoUrl
+      ? buildSheetPhotoCellValue(trip.originDepo.checkoutPhotoUrl, undefined, locale)
+      : '';
+    trip.stops.forEach((stop) => {
+      const statusText =
+        stop.status === 'completed'
+          ? 'Selesai'
+          : stop.status === 'arrived' || stop.status === 'in_transit'
+          ? 'Dalam Perjalanan'
+          : 'Menunggu';
+      const receiveDate = stop.status === 'completed' ? extractReceiveDate(stop.confirmation) : '';
+      const handoverPhotoCell = stop.confirmation?.photoEvidenceUrl
+        ? buildSheetPhotoCellValue(stop.confirmation.photoEvidenceUrl, undefined, locale)
+        : '';
+
+      rows.push([
+        trip.tripCode !== '-' ? trip.tripCode : '',
+        trip.date,
+        trip.driverName !== 'Belum ada data driver' ? trip.driverName : '',
+        trip.driverPhone !== '-' ? trip.driverPhone : '',
+        trip.vehiclePlate !== '-' ? trip.vehiclePlate : '',
+        trip.expeditionName !== 'Menunggu sinkronisasi Google Sheet' ? trip.expeditionName : '',
+        cleanWarehouse,
+        trip.originDepo.departureDate || '',
+        trip.originDepo.departureTime !== '-' ? trip.originDepo.departureTime : '',
+        trip.originDepo.checkoutLocation
+          ? `${trip.originDepo.checkoutLocation.latitude}, ${trip.originDepo.checkoutLocation.longitude}`
+          : '',
+        checkoutPhotoCell,
+        receiveDate,
+        stop.confirmation?.confirmedTime || stop.actionTime || '',
+        stop.confirmation?.gpsTag
+          ? `${stop.confirmation.gpsTag.latitude}, ${stop.confirmation.gpsTag.longitude}`
+          : '',
+        stop.travelDurationFromDepo || '',
+        stop.confirmation?.recipientName || '',
+        stop.confirmation?.recipientRole || '',
+        stop.confirmation?.notes || '',
+        handoverPhotoCell,
+        String(stop.orderIndex),
+        stop.dealerCode,
+        stop.dealerName,
+        stop.dealerAddress,
+        stop.suratJalanNo,
+        stop.suratJalanDate,
+        stop.salesOrderNo,
+        stop.salesOrderDate,
+        String(stop.qtyUnit),
+        statusText,
+        stop.eta || '',
+      ]);
+    });
+  });
+  return rows;
+}
+
+function buildSuratJalanRowsFromTrips(trips: DeliveryTrip[]): string[][] {
+  const rows: string[][] = [SURAT_JALAN_HEADERS];
+  trips.forEach((trip) => {
+    trip.stops.forEach((stop) => {
+      const statusText =
+        stop.status === 'completed'
+          ? 'Selesai'
+          : stop.status === 'arrived' || stop.status === 'in_transit'
+          ? 'Dalam Perjalanan'
+          : 'Menunggu';
+      const receiveDate = stop.status === 'completed' ? extractReceiveDate(stop.confirmation) : '';
+      const receiveTime =
+        stop.status === 'completed'
+          ? stop.confirmation?.confirmedTime || stop.actionTime || ''
+          : '';
+      const leadTime =
+        stop.status === 'completed'
+          ? computeLeadTimeFromCheckout(
+              trip.originDepo.departureDate,
+              trip.originDepo.departureTime,
+              receiveDate,
+              receiveTime,
+              stop.travelDurationFromDepo
+            )
+          : '';
+
+      rows.push([
+        stop.suratJalanNo !== '-' ? stop.suratJalanNo : '',
+        stop.suratJalanDate !== '-' ? stop.suratJalanDate : '',
+        stop.salesOrderNo !== '-' ? stop.salesOrderNo : '',
+        stop.salesOrderDate !== '-' ? stop.salesOrderDate : '',
+        stop.dealerCode,
+        stop.dealerName,
+        String(stop.qtyUnit),
+        statusText,
+        trip.originDepo.departureDate || '',
+        trip.originDepo.departureTime !== '-' ? trip.originDepo.departureTime : '',
+        receiveDate,
+        receiveTime,
+        leadTime,
+      ]);
+    });
+  });
+  return rows;
+}
+
+function buildUnitRowsFromTrips(trips: DeliveryTrip[]): string[][] {
+  const rows: string[][] = [UNIT_HEADERS];
+  trips.forEach((trip) => {
+    trip.stops.forEach((stop) => {
+      stop.units.forEach((u) => {
+        rows.push([
+          stop.suratJalanNo,
+          u.motorCode,
+          u.description,
+          u.color,
+          u.engineNumber,
+          u.frameNumber,
+          u.status === 'received' ? 'Diterima' : u.status === 'inspected' ? 'Diperiksa' : 'Dimuat',
+        ]);
+      });
+    });
+  });
+  return rows;
+}
+
+function normalizeTripsList(
+  source: DeliveryTrip[] | Record<WarehouseId, DeliveryTrip>
+): DeliveryTrip[] {
+  if (Array.isArray(source)) {
+    return source;
+  }
+  return [source.karawang, source.cirebon, source.baros];
+}
+
+export async function createLogisticsTemplateSpreadsheet(
+  accessToken: string,
+  tripsSource: DeliveryTrip[] | Record<WarehouseId, DeliveryTrip>,
+  title = 'DAMTrack_Logistik_Motor_Honda',
+  ownerEmail?: string | null,
+  ownerName?: string | null
+): Promise<SheetConnectionConfig> {
+  const createRes = await googleFetch(
+    'https://sheets.googleapis.com/v4/spreadsheets',
+    accessToken,
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        properties: { title },
+        sheets: [
+          { properties: { title: 'Jadwal_Pengiriman' } },
+          { properties: { title: 'Surat_Jalan' } },
+          { properties: { title: 'Daftar_Unit' } },
+          { properties: { title: 'Master_Driver' } },
+        ],
+      }),
+    }
+  );
+
+  const spreadsheetId: string = createRes.spreadsheetId;
+  const webViewLink: string | undefined = createRes.spreadsheetUrl;
+  const locale: string | undefined = createRes.properties?.locale;
+  const allTrips = normalizeTripsList(tripsSource);
+
+  const driverRows: string[][] = [MASTER_DRIVER_HEADERS];
+  if (ownerEmail) {
+    driverRows.push([
+      ownerEmail,
+      ownerName || 'Admin Dispatcher',
+      '-',
+      '-',
+      '-',
+      '-',
+      'admin',
+      'Aktif',
+    ]);
+  }
+
+  const batchUrl = `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(
+    spreadsheetId
+  )}/values:batchUpdate`;
+
+  await googleFetch(batchUrl, accessToken, {
+    method: 'POST',
+    body: JSON.stringify({
+      valueInputOption: 'USER_ENTERED',
+      data: [
+        {
+          range: `${quoteSheetName('Jadwal_Pengiriman')}!A1`,
+          values: buildJadwalRowsFromTrips(allTrips, locale),
+        },
+        {
+          range: `${quoteSheetName('Surat_Jalan')}!A1`,
+          values: buildSuratJalanRowsFromTrips(allTrips),
+        },
+        {
+          range: `${quoteSheetName('Daftar_Unit')}!A1`,
+          values: buildUnitRowsFromTrips(allTrips),
+        },
+        {
+          range: `${quoteSheetName('Master_Driver')}!A1`,
+          values: driverRows,
+        },
+      ],
+    }),
+  });
+
+  return {
+    spreadsheetId,
+    spreadsheetTitle: createRes.properties?.title || title,
+    webViewLink,
+    jadwalSheet: 'Jadwal_Pengiriman',
+    suratJalanSheet: 'Surat_Jalan',
+    unitSheet: 'Daftar_Unit',
+    logSheet: '',
+    driverSheet: 'Master_Driver',
+    lastSyncedAt: new Date().toLocaleTimeString('id-ID', {
+      hour: '2-digit',
+      minute: '2-digit',
+    }) + ' WIB',
+  };
+}
+
+export async function addMasterDriverTabToSpreadsheet(
+  accessToken: string,
+  spreadsheetId: string,
+  ownerEmail?: string | null,
+  ownerName?: string | null
+): Promise<void> {
+  await googleFetch(
+    `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(spreadsheetId)}:batchUpdate`,
+    accessToken,
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        requests: [
+          {
+            addSheet: {
+              properties: { title: 'Master_Driver' },
+            },
+          },
+        ],
+      }),
+    }
+  );
+
+  const driverRows: string[][] = [MASTER_DRIVER_HEADERS];
+  if (ownerEmail) {
+    driverRows.push([
+      ownerEmail,
+      ownerName || 'Admin Dispatcher',
+      '-',
+      '-',
+      '-',
+      '-',
+      'admin',
+      'Aktif',
+    ]);
+  }
+
+  await googleFetch(
+    `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(
+      spreadsheetId
+    )}/values:batchUpdate`,
+    accessToken,
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        valueInputOption: 'USER_ENTERED',
+        data: [
+          {
+            range: `${quoteSheetName('Master_Driver')}!A1`,
+            values: driverRows,
+          },
+        ],
+      }),
+    }
+  );
+}
+
+export async function exportTripsToSheet(
+  accessToken: string,
+  config: SheetConnectionConfig,
+  tripsSource: DeliveryTrip[] | Record<WarehouseId, DeliveryTrip>
+): Promise<void> {
+  const allTrips = normalizeTripsList(tripsSource);
+  const meta = await getSpreadsheetMetadata(accessToken, config.spreadsheetId).catch(() => undefined);
+
+  const dataPayload: { range: string; values: string[][] }[] = [
+    {
+      range: `${quoteSheetName(config.jadwalSheet)}!A1`,
+      values: buildJadwalRowsFromTrips(allTrips, meta?.locale),
+    },
+  ];
+
+  if (config.suratJalanSheet) {
+    dataPayload.push({
+      range: `${quoteSheetName(config.suratJalanSheet)}!A1`,
+      values: buildSuratJalanRowsFromTrips(allTrips),
+    });
+  }
+
+  if (config.unitSheet) {
+    dataPayload.push({
+      range: `${quoteSheetName(config.unitSheet)}!A1`,
+      values: buildUnitRowsFromTrips(allTrips),
+    });
+  }
+
+  // Clear existing sheets first so stale rows don't linger
+  const clearUrl = `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(
+    config.spreadsheetId
+  )}/values/${encodeURIComponent(quoteSheetName(config.jadwalSheet))}:clear`;
+  await googleFetch(clearUrl, accessToken, { method: 'POST', body: '{}' });
+
+  if (config.suratJalanSheet) {
+    const clearSJUrl = `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(
+      config.spreadsheetId
+    )}/values/${encodeURIComponent(quoteSheetName(config.suratJalanSheet))}:clear`;
+    await googleFetch(clearSJUrl, accessToken, { method: 'POST', body: '{}' });
+  }
+
+  if (config.unitSheet) {
+    const clearUnitUrl = `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(
+      config.spreadsheetId
+    )}/values/${encodeURIComponent(quoteSheetName(config.unitSheet))}:clear`;
+    await googleFetch(clearUnitUrl, accessToken, { method: 'POST', body: '{}' });
+  }
+
+  const jadwalRowsToWrite = dataPayload[0].values;
+  const batchUrl = `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(
+    config.spreadsheetId
+  )}/values:batchUpdate`;
+  await googleFetch(batchUrl, accessToken, {
+    method: 'POST',
+    body: JSON.stringify({
+      valueInputOption: 'USER_ENTERED',
+      data: dataPayload,
+    }),
+  });
+
+  const idxFotoCO = JADWAL_HEADERS.indexOf('Foto_CheckOut');
+  const idxFotoST = JADWAL_HEADERS.indexOf('Foto_Serah_Terima');
+  const photoRowIndices: number[] = [];
+  jadwalRowsToWrite.forEach((r, idx) => {
+    if (idx === 0) return;
+    if ((idxFotoCO !== -1 && r[idxFotoCO]) || (idxFotoST !== -1 && r[idxFotoST])) {
+      photoRowIndices.push(idx);
+    }
+  });
+  const jadwalTabInfo = meta?.sheets.find((s) => s.title === config.jadwalSheet);
+  if (photoRowIndices.length > 0 && jadwalTabInfo) {
+    await setPhotoRowHeights(accessToken, config.spreadsheetId, jadwalTabInfo.sheetId, photoRowIndices, 68);
+  }
+}
+
+function normalizeHeader(h: string): string {
+  return h
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '_')
+    .replace(/^_|_$/g, '');
+}
+
+function findColIndex(headers: string[], ...candidates: string[]): number {
+  for (const c of candidates) {
+    const idx = headers.findIndex((h) => h === c);
+    if (idx !== -1) return idx;
+  }
+  for (const c of candidates) {
+    if (c.length < 4) continue;
+    const idx = headers.findIndex((h) => h.includes(c));
+    if (idx !== -1) return idx;
+  }
+  return -1;
+}
+
+function mapStatusFromSheet(val: string): DeliveryStatus {
+  const lower = (val || '').trim().toLowerCase();
+  if (lower.includes('selesai') || lower === 'completed' || lower === 'done') {
+    return 'completed';
+  }
+  if (
+    lower.includes('perjalanan') ||
+    lower.includes('intransit') ||
+    lower.includes('transit') ||
+    lower === 'arrived' ||
+    lower === 'in_transit'
+  ) {
+    return 'arrived';
+  }
+  return 'pending';
+}
+
+export interface DetectedDriverPlate {
+  plate: string;
+  driverName?: string;
+  driverEmail?: string;
+}
+
+export function extractVehiclePlatesFromRows(
+  jadwalRows: string[][]
+): DetectedDriverPlate[] {
+  if (!jadwalRows || jadwalRows.length < 2) return [];
+  const headers = jadwalRows[0].map(normalizeHeader);
+  const col = (...candidates: string[]) => findColIndex(headers, ...candidates);
+  const idxPlate = col('no_pol', 'plat', 'plate');
+  const idxDriver = col('nama_driver', 'driver');
+  const idxEmail = col('email_driver', 'email');
+
+  if (idxPlate === -1) return [];
+
+  const map = new Map<string, DetectedDriverPlate>();
+  jadwalRows.slice(1).forEach((row) => {
+    const plate = (row[idxPlate] || '').trim();
+    if (!plate) return;
+    const key = plate.toUpperCase();
+    if (!map.has(key)) {
+      map.set(key, {
+        plate,
+        driverName: idxDriver !== -1 ? row[idxDriver]?.trim() : undefined,
+        driverEmail: idxEmail !== -1 ? row[idxEmail]?.trim() : undefined,
+      });
+    }
+  });
+  return Array.from(map.values());
+}
+
+export function findDriverMappingByEmail(
+  driverRows: string[][],
+  userEmail: string
+): { matched: DriverMappingRecord | null; hasAnyMappings: boolean } {
+  if (!driverRows || driverRows.length < 2) {
+    return { matched: null, hasAnyMappings: false };
+  }
+
+  const headers = driverRows[0].map(normalizeHeader);
+  const col = (...candidates: string[]) => findColIndex(headers, ...candidates);
+
+  const idxEmail = col('email_google', 'email_driver', 'email');
+  const idxName = col('nama_driver', 'nama', 'driver');
+  const idxPhone = col('no_telp', 'telp', 'hp', 'telepon');
+  const idxPlate = col('no_pol', 'plat', 'plate', 'nopol');
+  const idxExp = col('ekspedisi', 'expedition');
+  const idxGudang = col('gudang_asal', 'gudang', 'depo');
+  const idxRole = col('role', 'peran', 'akses');
+  const idxStatus = col('status_akun', 'status');
+
+  if (idxEmail === -1) {
+    throw new Error(
+      'Format tab Master_Driver tidak dikenali. Pastikan ada kolom Email_Google.'
+    );
+  }
+
+  const cleanTargetEmail = userEmail.trim().toLowerCase();
+  let hasAnyMappings = false;
+  let matched: DriverMappingRecord | null = null;
+
+  for (const row of driverRows.slice(1)) {
+    const emailVal = (row[idxEmail] || '').trim();
+    if (!emailVal) continue;
+    hasAnyMappings = true;
+
+    if (emailVal.toLowerCase() === cleanTargetEmail) {
+      const statusRaw = idxStatus !== -1 ? (row[idxStatus] || '').trim().toLowerCase() : 'aktif';
+      const isInactive =
+        statusRaw.includes('nonaktif') ||
+        statusRaw === 'inactive' ||
+        statusRaw === 'disabled';
+
+      if (isInactive) {
+        throw new Error(
+          `Akun Google (${userEmail}) berstatus Nonaktif pada tab Master_Driver. Hubungi Admin/Dispatcher.`
+        );
+      }
+
+      const roleRaw = idxRole !== -1 ? (row[idxRole] || '').trim().toLowerCase() : 'driver';
+      matched = {
+        email: emailVal,
+        driverName: (idxName !== -1 ? row[idxName]?.trim() : '') || userEmail,
+        driverPhone: (idxPhone !== -1 ? row[idxPhone]?.trim() : '') || '-',
+        vehiclePlate: (idxPlate !== -1 ? row[idxPlate]?.trim() : '') || '',
+        expeditionName: (idxExp !== -1 ? row[idxExp]?.trim() : '') || '-',
+        warehouseName:
+          formatCleanWarehouseName(idxGudang !== -1 ? row[idxGudang]?.trim() : '') || '',
+        role: roleRaw.includes('admin') || roleRaw.includes('dispatch') ? 'admin' : 'driver',
+        status: 'aktif',
+      };
+      break;
+    }
+  }
+
+  return { matched, hasAnyMappings };
+}
+
+export function parseAllDriverMappings(
+  driverRows: string[][]
+): DriverMappingRecord[] {
+  if (!driverRows || driverRows.length < 2) return [];
+  const headers = driverRows[0].map(normalizeHeader);
+  const col = (...candidates: string[]) => findColIndex(headers, ...candidates);
+  const idxEmail = col('email_google', 'email_driver', 'email');
+  const idxName = col('nama_driver', 'nama', 'driver');
+  const idxPhone = col('no_telp', 'telp', 'hp', 'telepon');
+  const idxPlate = col('no_pol', 'plat', 'plate', 'nopol');
+  const idxExp = col('ekspedisi', 'expedition');
+  const idxGudang = col('gudang_asal', 'gudang', 'depo');
+  const idxRole = col('role', 'peran', 'akses');
+  const idxStatus = col('status_akun', 'status');
+
+  const records: DriverMappingRecord[] = [];
+  for (const row of driverRows.slice(1)) {
+    const emailVal = idxEmail !== -1 ? (row[idxEmail] || '').trim() : '';
+    const nameVal = idxName !== -1 ? (row[idxName] || '').trim() : '';
+    const plateVal = idxPlate !== -1 ? (row[idxPlate] || '').trim() : '';
+    if (!emailVal && !nameVal && !plateVal) continue;
+    const statusRaw = idxStatus !== -1 ? (row[idxStatus] || '').trim().toLowerCase() : 'aktif';
+    const isInactive =
+      statusRaw.includes('nonaktif') || statusRaw === 'inactive' || statusRaw === 'disabled';
+    if (isInactive) continue;
+
+    const roleRaw = idxRole !== -1 ? (row[idxRole] || '').trim().toLowerCase() : 'driver';
+    records.push({
+      email: emailVal,
+      driverName: nameVal || emailVal || '-',
+      driverPhone: (idxPhone !== -1 ? row[idxPhone]?.trim() : '') || '-',
+      vehiclePlate: plateVal,
+      expeditionName: (idxExp !== -1 ? row[idxExp]?.trim() : '') || '-',
+      warehouseName:
+        formatCleanWarehouseName(idxGudang !== -1 ? row[idxGudang]?.trim() : '') || '',
+      role: roleRaw.includes('admin') || roleRaw.includes('dispatch') ? 'admin' : 'driver',
+      status: 'aktif',
+    });
+  }
+  return records;
+}
+
+function parseCoordinatePair(raw?: string): [number, number] | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const parts = trimmed.split(/[,;\s]+/).filter(Boolean);
+  if (parts.length < 2) return null;
+  const lat = parseFloat(parts[0]);
+  const lng = parseFloat(parts[1]);
+  if (Number.isNaN(lat) || Number.isNaN(lng)) return null;
+  return [lat, lng];
+}
+
+interface SuratJalanRowMeta {
+  tglSuratJalan?: string;
+  noSalesOrder?: string;
+  tglSalesOrder?: string;
+  qtyUnit?: number;
+  status?: DeliveryStatus;
+  tglCheckOut?: string;
+  waktuCheckOut?: string;
+  tglTerima?: string;
+  waktuTerima?: string;
+  leadTime?: string;
+}
+
+export function parseSheetsToTrips(
+  jadwalRows: string[][],
+  unitRows: string[][],
+  previousTrips?: DeliveryTrip[] | Record<WarehouseId, DeliveryTrip>,
+  options?: {
+    vehiclePlateFilter?: string;
+    driverMapping?: DriverMappingRecord | null;
+    allDriverMappings?: DriverMappingRecord[];
+    userEmailFilter?: string;
+    suratJalanRows?: string[][];
+  }
+): {
+  truckTrips: DeliveryTrip[];
+  importedCount: number;
+  primaryTripId: string;
+} {
+  if (!jadwalRows || jadwalRows.length < 2) {
+    throw new Error('Tab jadwal tidak memiliki baris data (minimal header + 1 baris data).');
+  }
+
+  const headers = jadwalRows[0].map(normalizeHeader);
+  const col = (...candidates: string[]) => findColIndex(headers, ...candidates);
+  const exactOrPrefixCol = (...candidates: string[]) => {
+    for (const c of candidates) {
+      const idx = headers.findIndex((h) => h === c);
+      if (idx !== -1) return idx;
+    }
+    return -1;
+  };
+
+  const idxTripCode = col('trip_code', 'kode_trip');
+  const idxDate = col('tanggal', 'date', 'tgl_trip');
+  const idxDriver = col('nama_driver', 'driver');
+  const idxEmailDriver = col('email_driver', 'email_google', 'email');
+  const idxPhone = col('no_telp_driver', 'telp', 'telepon', 'hp');
+  const idxPlate = col('no_pol', 'plat', 'plate');
+  const idxExp = col('ekspedisi', 'expedition');
+  const idxGudang = col('gudang', 'depo_asal', 'depo', 'warehouse');
+  const idxDepartureDate = col(
+    'tgl_berangkat',
+    'tanggal_berangkat',
+    'tgl_check_out',
+    'tgl_checkout',
+    'tanggal_check_out',
+    'tanggal_checkout',
+    'departure_date'
+  );
+  const idxDeparture = col(
+    'waktu_berangkat',
+    'jam_berangkat',
+    'waktu_check_out',
+    'waktu_checkout',
+    'jam_check_out',
+    'jam_checkout',
+    'departure'
+  );
+  const idxKoordinatCheckout = col(
+    'koordinat_check_out',
+    'koordinat_checkout',
+    'lokasi_checkout',
+    'gps_checkout',
+    'koordinat_berangkat'
+  );
+  const idxLatCheckout = col('lat_checkout', 'latitude_checkout', 'lat_berangkat');
+  const idxLngCheckout = col('lng_checkout', 'longitude_checkout', 'lng_berangkat');
+  const idxPhotoCheckout = col(
+    'foto_check_out',
+    'foto_checkout',
+    'photo_checkout',
+    'bukti_check_out',
+    'bukti_checkout'
+  );
+  const idxOrder = col('urutan_stop', 'urutan', 'order', 'stop');
+  const idxDealerCode = col('kode_dealer', 'dealer_code');
+  const idxDealerName = col('nama_dealer', 'dealer_name', 'dealer');
+  const idxCity = col('kota_dealer', 'kota', 'kabupaten', 'city');
+  const idxAddress = col('alamat_dealer', 'alamat', 'address');
+  const idxSJ = col('no_surat_jalan', 'surat_jalan', 'no_sj', 'no_do', 'do');
+  const idxSJDate = col('tgl_surat_jalan', 'tanggal_surat_jalan', 'tgl_sj');
+  const idxSO = col('no_sales_order', 'sales_order', 'no_so');
+  const idxSODate = col('tgl_sales_order', 'tgl_so');
+  const idxQty = col('qty_unit', 'jumlah_unit', 'qty', 'unit');
+  const idxStatus = col('status');
+  const idxReceiveDate = col(
+    'tgl_serah_terima',
+    'tanggal_serah_terima',
+    'tgl_konfirmasi',
+    'tanggal_konfirmasi',
+    'tgl_terima',
+    'tanggal_terima'
+  );
+  const idxActionTime = col(
+    'waktu_serah_terima',
+    'waktu_terima',
+    'waktu_konfirmasi',
+    'jam_serah_terima',
+    'jam_terima',
+    'jam'
+  );
+  const idxHandoverCoord = col(
+    'koordinat_serah_terima',
+    'koordinat_terima',
+    'gps_serah_terima',
+    'lokasi_serah_terima'
+  );
+  const idxDuration = col('waktu_tempuh', 'lead_time', 'leadtime', 'durasi');
+  const idxRecipientName = col('nama_penerima', 'penerima', 'pic_penerima');
+  const idxRecipientRole = col('jabatan_penerima', 'jabatan');
+  const idxNotes = col('catatan', 'notes', 'keterangan');
+  const idxPhotoHandover = col(
+    'foto_serah_terima',
+    'foto_terima',
+    'foto_konfirmasi',
+    'photo_handover',
+    'bukti_serah_terima'
+  );
+  const idxEta = col('eta', 'estimasi');
+  const idxKoordinat = exactOrPrefixCol(
+    'koordinat',
+    'koordinat_dealer',
+    'koordinat_tujuan',
+    'coordinate',
+    'coordinates',
+    'lokasi',
+    'gps'
+  );
+  const idxLat = headers.findIndex(
+    (h) => h === 'lat' || h === 'latitude' || h === 'lat_dealer'
+  );
+  const idxLng = headers.findIndex(
+    (h) => h === 'lng' || h === 'lon' || h === 'longitude' || h === 'lng_dealer'
+  );
+
+  if (idxDealerName === -1 && idxSJ === -1) {
+    throw new Error(
+      'Format header Google Sheet tidak dikenali. Pastikan minimal ada kolom Nama_Dealer atau No_Surat_Jalan.'
+    );
+  }
+
+  // Parse optional Surat Jalan sheet metadata keyed by No_Surat_Jalan
+  const sjMetaMap = new Map<string, SuratJalanRowMeta>();
+  let sjSheetHasCheckoutCols = false;
+  if (options?.suratJalanRows && options.suratJalanRows.length > 1) {
+    const sjHeaders = options.suratJalanRows[0].map(normalizeHeader);
+    const sjCol = (...candidates: string[]) => findColIndex(sjHeaders, ...candidates);
+    const sSJ = sjCol('no_surat_jalan', 'surat_jalan', 'no_sj', 'no_do');
+    const sSJDate = sjCol('tgl_surat_jalan', 'tanggal_surat_jalan', 'tgl_sj');
+    const sSO = sjCol('no_sales_order', 'sales_order', 'no_so');
+    const sSODate = sjCol('tgl_sales_order', 'tgl_so');
+    const sQty = sjCol('qty_unit', 'jumlah_unit', 'qty');
+    const sStatus = sjCol('status');
+    const sTglCheckout = sjCol(
+      'tgl_check_out',
+      'tgl_checkout',
+      'tanggal_check_out',
+      'tanggal_checkout',
+      'tgl_berangkat'
+    );
+    const sWaktuCheckout = sjCol(
+      'waktu_check_out',
+      'waktu_checkout',
+      'jam_check_out',
+      'jam_checkout',
+      'waktu_berangkat'
+    );
+    const sTglTerima = sjCol('tgl_terima', 'tanggal_terima', 'tgl_serah_terima');
+    const sWaktuTerima = sjCol('waktu_terima', 'jam_terima', 'waktu_serah_terima', 'waktu_konfirmasi');
+    const sLeadTime = sjCol('lead_time', 'leadtime', 'waktu_tempuh', 'durasi');
+
+    if (sTglCheckout !== -1 || sWaktuCheckout !== -1) {
+      sjSheetHasCheckoutCols = true;
+    }
+
+    if (sSJ !== -1) {
+      options.suratJalanRows.slice(1).forEach((row) => {
+        const key = (row[sSJ] || '').trim().toLowerCase();
+        if (!key) return;
+        const parsedQty = sQty !== -1 ? parseInt(row[sQty] || '', 10) : NaN;
+        sjMetaMap.set(key, {
+          tglSuratJalan: sSJDate !== -1 ? row[sSJDate]?.trim() || undefined : undefined,
+          noSalesOrder: sSO !== -1 ? row[sSO]?.trim() || undefined : undefined,
+          tglSalesOrder: sSODate !== -1 ? row[sSODate]?.trim() || undefined : undefined,
+          qtyUnit: !Number.isNaN(parsedQty) ? parsedQty : undefined,
+          status:
+            sStatus !== -1 && row[sStatus]?.trim()
+              ? mapStatusFromSheet(row[sStatus])
+              : undefined,
+          tglCheckOut: sTglCheckout !== -1 ? row[sTglCheckout]?.trim() || undefined : undefined,
+          waktuCheckOut:
+            sWaktuCheckout !== -1 ? row[sWaktuCheckout]?.trim() || undefined : undefined,
+          tglTerima: sTglTerima !== -1 ? row[sTglTerima]?.trim() || undefined : undefined,
+          waktuTerima: sWaktuTerima !== -1 ? row[sWaktuTerima]?.trim() || undefined : undefined,
+          leadTime: sLeadTime !== -1 ? row[sLeadTime]?.trim() || undefined : undefined,
+        });
+      });
+    }
+  }
+
+  // Group units strictly by No_Surat_Jalan from Daftar_Unit tab
+  const unitsBySJ = new Map<string, MotorcycleUnit[]>();
+  if (unitRows && unitRows.length > 1) {
+    const uHeaders = unitRows[0].map(normalizeHeader);
+    const uCol = (...candidates: string[]) => findColIndex(uHeaders, ...candidates);
+    const uSJ = uCol('no_surat_jalan', 'surat_jalan', 'no_do');
+    const uCode = uCol('kode_motor', 'motor_code');
+    const uDesc = uCol('tipe_motor', 'deskripsi', 'description', 'nama_motor');
+    const uColor = uCol('warna', 'color');
+    const uEngine = uCol('no_mesin', 'engine');
+    const uFrame = uCol('no_rangka', 'frame');
+    const uStatus = uCol('status_unit', 'status');
+
+    unitRows.slice(1).forEach((row, rIdx) => {
+      const sj = uSJ !== -1 ? (row[uSJ] || '').trim() : '';
+      if (!sj) return;
+      const statusRaw = uStatus !== -1 ? (row[uStatus] || '').toLowerCase() : '';
+      const unitStatus: MotorcycleUnit['status'] =
+        statusRaw.includes('terima') || statusRaw.includes('received')
+          ? 'received'
+          : statusRaw.includes('periksa') || statusRaw.includes('inspected')
+          ? 'inspected'
+          : 'loaded';
+
+      const list = unitsBySJ.get(sj) || [];
+      list.push({
+        id: `gs-unit-${sj}-${rIdx + 1}`,
+        motorCode: (uCode !== -1 ? row[uCode]?.trim() : '') || '-',
+        description: (uDesc !== -1 ? row[uDesc]?.trim() : '') || '-',
+        color: (uColor !== -1 ? row[uColor]?.trim() : '') || '-',
+        engineNumber: (uEngine !== -1 ? row[uEngine]?.trim() : '') || '-',
+        frameNumber: (uFrame !== -1 ? row[uFrame]?.trim() : '') || '-',
+        status: unitStatus,
+      });
+      unitsBySJ.set(sj, list);
+    });
+  }
+
+  const prevTripsList: DeliveryTrip[] = previousTrips ? normalizeTripsList(previousTrips) : [];
+  const prevStopList: DealerStop[] = prevTripsList.flatMap((t) => t.stops || []);
+
+  const driverByPlate = new Map<string, DriverMappingRecord>();
+  if (options?.driverMapping?.role === 'admin' && options.allDriverMappings) {
+    options.allDriverMappings.forEach((m) => {
+      if (m.vehiclePlate && m.vehiclePlate !== '-') {
+        driverByPlate.set(m.vehiclePlate.trim().toLowerCase(), m);
+      }
+    });
+  } else if (options?.driverMapping?.vehiclePlate && options.driverMapping.vehiclePlate !== '-') {
+    driverByPlate.set(
+      options.driverMapping.vehiclePlate.trim().toLowerCase(),
+      options.driverMapping
+    );
+  }
+
+  const groupOrder: string[] = [];
+  const stopsByGroup = new Map<string, DealerStop[]>();
+  const metaByGroup = new Map<
+    string,
+    {
+      whId: WarehouseId;
+      tripCode?: string;
+      date?: string;
+      driverName?: string;
+      driverPhone?: string;
+      vehiclePlate?: string;
+      expeditionName?: string;
+      departureDate?: string;
+      departureTime?: string;
+      koordinatCheckout?: string;
+      latCheckout?: string;
+      lngCheckout?: string;
+      checkoutPhotoUrl?: string;
+    }
+  >();
+
+  let importedCount = 0;
+  const isAdminUser = options?.driverMapping?.role === 'admin';
+  const activePlateFilter =
+    options?.vehiclePlateFilter?.trim().toLowerCase() ||
+    (options?.driverMapping && !isAdminUser
+      ? options.driverMapping.vehiclePlate.trim().toLowerCase()
+      : '');
+  const activeEmailFilter = !isAdminUser
+    ? options?.userEmailFilter?.trim().toLowerCase() || ''
+    : '';
+
+  jadwalRows.slice(1).forEach((row, rIdx) => {
+    const dealerName = idxDealerName !== -1 ? (row[idxDealerName] || '').trim() : '';
+    const sjNo = idxSJ !== -1 ? (row[idxSJ] || '').trim() : '';
+    if (!dealerName && !sjNo) return;
+
+    const rowPlateRaw = idxPlate !== -1 ? (row[idxPlate] || '').trim() : '';
+    const rowDriverRaw = idxDriver !== -1 ? (row[idxDriver] || '').trim() : '';
+
+    if (activePlateFilter && idxPlate !== -1) {
+      if (rowPlateRaw.toLowerCase() !== activePlateFilter) return;
+    } else if (activeEmailFilter && idxEmailDriver !== -1) {
+      const rowEmail = (row[idxEmailDriver] || '').trim().toLowerCase();
+      if (rowEmail && rowEmail !== activeEmailFilter) return;
+    }
+
+    const sjMeta = sjNo ? sjMetaMap.get(sjNo.toLowerCase()) : undefined;
+    const gudangRaw = formatCleanWarehouseName(
+      idxGudang !== -1 ? (row[idxGudang] || '').trim() : ''
+    );
+    const dealerAddress = idxAddress !== -1 ? (row[idxAddress] || '').trim() : '';
+
+    let whConfig = resolveWarehouseByCity(`${dealerName} ${dealerAddress}`);
+    if (gudangRaw.toLowerCase().includes('baros')) {
+      whConfig = WAREHOUSE_LIST.find((w) => w.id === 'baros')!;
+    } else if (gudangRaw.toLowerCase().includes('cirebon')) {
+      whConfig = WAREHOUSE_LIST.find((w) => w.id === 'cirebon')!;
+    } else if (gudangRaw.toLowerCase().includes('karawang')) {
+      whConfig = WAREHOUSE_LIST.find((w) => w.id === 'karawang')!;
+    }
+
+    const whId = whConfig.id;
+    const plateKey = (rowPlateRaw || rowDriverRaw || 'ARMADA')
+      .toUpperCase()
+      .replace(/\s+/g, ' ')
+      .trim();
+    const groupKey = `${whId}::${plateKey}`;
+
+    const rowDepDate =
+      (idxDepartureDate !== -1 ? row[idxDepartureDate]?.trim() : '') || sjMeta?.tglCheckOut || '';
+    const rowDepTime =
+      (idxDeparture !== -1 ? row[idxDeparture]?.trim() : '') || sjMeta?.waktuCheckOut || '';
+    const rowCheckoutPhoto =
+      idxPhotoCheckout !== -1 ? extractPhotoUrlFromSheetCell(row[idxPhotoCheckout]) : '';
+
+    if (!stopsByGroup.has(groupKey)) {
+      groupOrder.push(groupKey);
+      stopsByGroup.set(groupKey, []);
+      metaByGroup.set(groupKey, {
+        whId,
+        tripCode: idxTripCode !== -1 ? row[idxTripCode]?.trim() : undefined,
+        date: idxDate !== -1 ? row[idxDate]?.trim() : undefined,
+        driverName: rowDriverRaw || undefined,
+        driverPhone: idxPhone !== -1 ? row[idxPhone]?.trim() : undefined,
+        vehiclePlate: rowPlateRaw || undefined,
+        expeditionName: idxExp !== -1 ? row[idxExp]?.trim() : undefined,
+        departureDate: rowDepDate || undefined,
+        departureTime: rowDepTime || undefined,
+        koordinatCheckout:
+          idxKoordinatCheckout !== -1 ? row[idxKoordinatCheckout]?.trim() : undefined,
+        latCheckout: idxLatCheckout !== -1 ? row[idxLatCheckout]?.trim() : undefined,
+        lngCheckout: idxLngCheckout !== -1 ? row[idxLngCheckout]?.trim() : undefined,
+        checkoutPhotoUrl: rowCheckoutPhoto || undefined,
+      });
+    } else {
+      const existingMeta = metaByGroup.get(groupKey)!;
+      if (!existingMeta.driverName && rowDriverRaw) existingMeta.driverName = rowDriverRaw;
+      if (!existingMeta.driverPhone && idxPhone !== -1 && row[idxPhone]?.trim()) {
+        existingMeta.driverPhone = row[idxPhone]?.trim();
+      }
+      if (!existingMeta.expeditionName && idxExp !== -1 && row[idxExp]?.trim()) {
+        existingMeta.expeditionName = row[idxExp]?.trim();
+      }
+      if (!existingMeta.departureDate && rowDepDate) {
+        existingMeta.departureDate = rowDepDate;
+      }
+      if (!existingMeta.departureTime && rowDepTime) {
+        existingMeta.departureTime = rowDepTime;
+      }
+      if (
+        !existingMeta.koordinatCheckout &&
+        idxKoordinatCheckout !== -1 &&
+        row[idxKoordinatCheckout]?.trim()
+      ) {
+        existingMeta.koordinatCheckout = row[idxKoordinatCheckout]?.trim();
+      }
+      if (!existingMeta.latCheckout && idxLatCheckout !== -1 && row[idxLatCheckout]?.trim()) {
+        existingMeta.latCheckout = row[idxLatCheckout]?.trim();
+      }
+      if (!existingMeta.lngCheckout && idxLngCheckout !== -1 && row[idxLngCheckout]?.trim()) {
+        existingMeta.lngCheckout = row[idxLngCheckout]?.trim();
+      }
+      if (!existingMeta.checkoutPhotoUrl && rowCheckoutPhoto) {
+        existingMeta.checkoutPhotoUrl = rowCheckoutPhoto;
+      }
+      if (!existingMeta.tripCode && idxTripCode !== -1 && row[idxTripCode]?.trim()) {
+        existingMeta.tripCode = row[idxTripCode]?.trim();
+      }
+      if (!existingMeta.date && idxDate !== -1 && row[idxDate]?.trim()) {
+        existingMeta.date = row[idxDate]?.trim();
+      }
+    }
+
+    const matchedPrevStop = prevStopList.find(
+      (s) =>
+        (sjNo && s.suratJalanNo === sjNo) ||
+        (dealerName && s.dealerName === dealerName)
+    );
+
+    const parsedQty = idxQty !== -1 ? parseInt(row[idxQty] || '', 10) : NaN;
+    const sheetStatus = idxStatus !== -1 ? mapStatusFromSheet(row[idxStatus]) : 'pending';
+    const status: DeliveryStatus =
+      sheetStatus === 'pending' && sjMeta?.status ? sjMeta.status : sheetStatus;
+    const units: MotorcycleUnit[] = sjNo ? unitsBySJ.get(sjNo) || [] : [];
+    const qtyUnit =
+      !Number.isNaN(parsedQty) && parsedQty >= 0
+        ? parsedQty
+        : sjMeta?.qtyUnit !== undefined
+        ? sjMeta.qtyUnit
+        : units.length;
+
+    const singleCoords =
+      idxKoordinat !== -1 ? parseCoordinatePair(row[idxKoordinat]) : null;
+    const lat = idxLat !== -1 ? parseFloat(row[idxLat] || '') : NaN;
+    const lng = idxLng !== -1 ? parseFloat(row[idxLng] || '') : NaN;
+    const coords: [number, number] = singleCoords
+      ? singleCoords
+      : !Number.isNaN(lat) && !Number.isNaN(lng)
+      ? [lat, lng]
+      : whConfig.coordinates;
+
+    const groupStops = stopsByGroup.get(groupKey)!;
+    const orderVal =
+      (idxOrder !== -1 ? parseInt(row[idxOrder] || '', 10) : NaN) ||
+      groupStops.length + 1;
+
+    const receiveDateVal =
+      (idxReceiveDate !== -1 ? row[idxReceiveDate]?.trim() : '') || sjMeta?.tglTerima || '';
+    const actionTimeVal =
+      (idxActionTime !== -1 ? row[idxActionTime]?.trim() : '') || sjMeta?.waktuTerima || '';
+    const rawDurationVal =
+      (idxDuration !== -1 ? row[idxDuration]?.trim() : '') || sjMeta?.leadTime || '';
+    const computedDurationVal =
+      rawDurationVal ||
+      (status === 'completed'
+        ? computeLeadTimeFromCheckout(rowDepDate, rowDepTime, receiveDateVal, actionTimeVal, '')
+        : '');
+
+    const handoverCoordPair =
+      idxHandoverCoord !== -1 ? parseCoordinatePair(row[idxHandoverCoord]) : null;
+    const recipientNameVal =
+      idxRecipientName !== -1 ? row[idxRecipientName]?.trim() || '' : '';
+    const recipientRoleVal =
+      idxRecipientRole !== -1 ? row[idxRecipientRole]?.trim() || '' : '';
+    const notesVal = idxNotes !== -1 ? row[idxNotes]?.trim() || '' : '';
+    const handoverPhotoVal =
+      idxPhotoHandover !== -1 ? extractPhotoUrlFromSheetCell(row[idxPhotoHandover]) : '';
+
+    const hasSheetHandoverData = Boolean(
+      recipientNameVal ||
+        receiveDateVal ||
+        actionTimeVal ||
+        handoverPhotoVal ||
+        handoverCoordPair
+    );
+
+    const confirmationObj: HandoverConfirmation | undefined =
+      status === 'completed' && (matchedPrevStop?.confirmation || hasSheetHandoverData)
+        ? {
+            timestamp:
+              matchedPrevStop?.confirmation?.timestamp ||
+              (receiveDateVal ? `${receiveDateVal}T00:00:00` : new Date().toISOString()),
+            confirmedDate:
+              matchedPrevStop?.confirmation?.confirmedDate || receiveDateVal || '-',
+            confirmedIsoDate:
+              receiveDateVal || matchedPrevStop?.confirmation?.confirmedIsoDate || undefined,
+            confirmedTime:
+              actionTimeVal || matchedPrevStop?.confirmation?.confirmedTime || '-',
+            recipientName:
+              recipientNameVal || matchedPrevStop?.confirmation?.recipientName || '-',
+            recipientRole:
+              recipientRoleVal || matchedPrevStop?.confirmation?.recipientRole || '-',
+            notes: notesVal || matchedPrevStop?.confirmation?.notes || '-',
+            photoEvidenceUrl:
+              handoverPhotoVal || matchedPrevStop?.confirmation?.photoEvidenceUrl || '',
+            gpsTag: handoverCoordPair
+              ? {
+                  latitude: handoverCoordPair[0],
+                  longitude: handoverCoordPair[1],
+                  accuracyMeters: matchedPrevStop?.confirmation?.gpsTag?.accuracyMeters ?? 10,
+                  addressName:
+                    matchedPrevStop?.confirmation?.gpsTag?.addressName ||
+                    dealerAddress ||
+                    `(${handoverCoordPair[0]}, ${handoverCoordPair[1]})`,
+                  capturedAt:
+                    matchedPrevStop?.confirmation?.gpsTag?.capturedAt ||
+                    `${receiveDateVal} ${actionTimeVal}`.trim() ||
+                    '-',
+                }
+              : matchedPrevStop?.confirmation?.gpsTag || {
+                  latitude: coords[0],
+                  longitude: coords[1],
+                  accuracyMeters: 15,
+                  addressName: dealerAddress || '-',
+                  capturedAt: `${receiveDateVal} ${actionTimeVal}`.trim() || '-',
+                },
+            signatureDataUrl: matchedPrevStop?.confirmation?.signatureDataUrl,
+          }
+        : undefined;
+
+    groupStops.push({
+      id: `gs-${whId}-stop-${rIdx + 1}`,
+      orderIndex: orderVal,
+      dealerCode:
+        (idxDealerCode !== -1 ? row[idxDealerCode]?.trim() : '') ||
+        `DLR-${whId.toUpperCase().slice(0, 3)}-${String(orderVal).padStart(2, '0')}`,
+      dealerName: dealerName || '-',
+      dealerCity: (idxCity !== -1 ? row[idxCity]?.trim() : '') || undefined,
+      dealerAddress: dealerAddress || '-',
+      dealerPhone: '-',
+      picName: '-',
+      coordinates: coords,
+      suratJalanNo: sjNo || '-',
+      salesOrderNo:
+        (idxSO !== -1 ? row[idxSO]?.trim() : '') || sjMeta?.noSalesOrder || '-',
+      suratJalanDate:
+        (idxSJDate !== -1 ? row[idxSJDate]?.trim() : '') || sjMeta?.tglSuratJalan || '-',
+      salesOrderDate:
+        (idxSODate !== -1 ? row[idxSODate]?.trim() : '') || sjMeta?.tglSalesOrder || '-',
+      qtyUnit,
+      units,
+      status,
+      actionTime: actionTimeVal,
+      travelDurationFromDepo: computedDurationVal,
+      eta: (idxEta !== -1 ? row[idxEta]?.trim() : '') || '-',
+      confirmation: confirmationObj,
+    });
+
+    importedCount++;
+  });
+
+  if (importedCount === 0) {
+    throw new Error('Tidak ada baris pengiriman valid yang ditemukan di tab tersebut.');
+  }
+
+  const truckTrips: DeliveryTrip[] = groupOrder.map((groupKey, idx) => {
+    const stops = stopsByGroup.get(groupKey)!;
+    const meta = metaByGroup.get(groupKey)!;
+    const whConfig = WAREHOUSE_LIST.find((w) => w.id === meta.whId) || WAREHOUSE_LIST[0];
+    const base = createEmptyTripForWarehouse(whConfig);
+    const sortedStops = [...stops].sort((a, b) => a.orderIndex - b.orderIndex);
+    const totalLoad = sortedStops.reduce((sum, s) => sum + s.qtyUnit, 0);
+    const allCompleted = sortedStops.every((s) => s.status === 'completed');
+    const activeIdx = sortedStops.findIndex((s) => s.status !== 'completed');
+    const departureTime = meta.departureTime || '-';
+
+    const mappedDriver = meta.vehiclePlate
+      ? driverByPlate.get(meta.vehiclePlate.trim().toLowerCase())
+      : undefined;
+
+    const plateSlug = (meta.vehiclePlate || meta.driverName || 'armada')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/(^-|-$)/g, '');
+
+    const tripId = `gs-${meta.whId}-${plateSlug || idx + 1}`;
+    const matchedPrevTrip = prevTripsList.find(
+      (pt) =>
+        pt.id === tripId ||
+        (meta.vehiclePlate &&
+          pt.vehiclePlate.trim().toLowerCase() === meta.vehiclePlate.trim().toLowerCase())
+    );
+
+    const checkoutPair = parseCoordinatePair(meta.koordinatCheckout);
+    const hasCheckoutCols =
+      idxDepartureDate !== -1 ||
+      idxKoordinatCheckout !== -1 ||
+      idxLatCheckout !== -1 ||
+      idxLngCheckout !== -1 ||
+      sjSheetHasCheckoutCols;
+    const hasActualCheckoutCols = Boolean(
+      (meta.departureDate && meta.departureDate !== '-') ||
+        checkoutPair ||
+        (meta.latCheckout && meta.lngCheckout)
+    );
+    const hasSheetDepartureTime = departureTime !== '-' && departureTime.trim() !== '';
+    const hasActiveOrDoneStops = sortedStops.some((s) => s.status !== 'pending');
+    const isDeparted = hasCheckoutCols
+      ? hasActualCheckoutCols || hasActiveOrDoneStops
+      : hasSheetDepartureTime || hasActiveOrDoneStops;
+
+    const effectiveDepartureTime = isDeparted ? departureTime : '-';
+    const effectiveDepartureDate = isDeparted ? meta.departureDate || '' : '';
+
+    const latC = checkoutPair
+      ? checkoutPair[0]
+      : meta.latCheckout
+      ? parseFloat(meta.latCheckout)
+      : NaN;
+    const lngC = checkoutPair
+      ? checkoutPair[1]
+      : meta.lngCheckout
+      ? parseFloat(meta.lngCheckout)
+      : NaN;
+    let resolvedCheckoutLocation: GeotagInfo | undefined = undefined;
+    if (isDeparted && !Number.isNaN(latC) && !Number.isNaN(lngC)) {
+      const prevLoc = matchedPrevTrip?.originDepo?.checkoutLocation;
+      const sameCoords =
+        prevLoc &&
+        Math.abs(prevLoc.latitude - latC) < 0.0005 &&
+        Math.abs(prevLoc.longitude - lngC) < 0.0005;
+      resolvedCheckoutLocation = {
+        latitude: latC,
+        longitude: lngC,
+        accuracyMeters: sameCoords ? prevLoc.accuracyMeters : 10,
+        addressName: sameCoords
+          ? prevLoc.addressName
+          : `Koordinat Check Out (${latC}, ${lngC})`,
+        capturedAt:
+          (effectiveDepartureDate && effectiveDepartureTime !== '-'
+            ? `${effectiveDepartureDate} ${effectiveDepartureTime}`
+            : effectiveDepartureTime) || '-',
+      };
+    } else if (isDeparted && matchedPrevTrip?.originDepo?.checkoutLocation) {
+      resolvedCheckoutLocation = matchedPrevTrip.originDepo.checkoutLocation;
+    }
+
+    return {
+      ...base,
+      id: tripId,
+      tripCode: meta.tripCode || '-',
+      date: meta.date || '',
+      driverName: meta.driverName || mappedDriver?.driverName || '-',
+      driverPhone:
+        (meta.driverPhone && meta.driverPhone !== '-' ? meta.driverPhone : undefined) ||
+        mappedDriver?.driverPhone ||
+        '-',
+      vehiclePlate: meta.vehiclePlate || mappedDriver?.vehiclePlate || '-',
+      expeditionName:
+        (meta.expeditionName && meta.expeditionName !== '-'
+          ? meta.expeditionName
+          : undefined) ||
+        mappedDriver?.expeditionName ||
+        '-',
+      departureTime: effectiveDepartureTime,
+      originDepo: {
+        ...base.originDepo,
+        name: formatCleanWarehouseName(base.originDepo.name),
+        departureDate: effectiveDepartureDate,
+        departureTime: effectiveDepartureTime,
+        status: isDeparted ? 'departed' : 'pending',
+        checkoutLocation: resolvedCheckoutLocation,
+        checkoutPhotoUrl: isDeparted
+          ? meta.checkoutPhotoUrl || matchedPrevTrip?.originDepo?.checkoutPhotoUrl
+          : undefined,
+      },
+      actualLoad: totalLoad,
+      stops: sortedStops,
+      overallStatus: allCompleted ? 'completed' : isDeparted ? 'in_progress' : 'ready',
+      currentStopIndex: activeIdx === -1 ? sortedStops.length - 1 : activeIdx,
+    };
+  });
+
+  let primaryTripId = truckTrips[0]?.id || '';
+  const userOwnPlate =
+    options?.driverMapping?.vehiclePlate && options.driverMapping.vehiclePlate !== '-'
+      ? options.driverMapping.vehiclePlate.trim().toLowerCase()
+      : options?.vehiclePlateFilter?.trim().toLowerCase() || '';
+
+  if (userOwnPlate) {
+    const matchedOwnTrip = truckTrips.find(
+      (t) => t.vehiclePlate.trim().toLowerCase() === userOwnPlate
+    );
+    if (matchedOwnTrip) {
+      primaryTripId = matchedOwnTrip.id;
+    }
+  } else if (options?.driverMapping?.driverName) {
+    const ownName = options.driverMapping.driverName.trim().toLowerCase();
+    const matchedByName = truckTrips.find(
+      (t) => t.driverName.trim().toLowerCase() === ownName
+    );
+    if (matchedByName) {
+      primaryTripId = matchedByName.id;
+    }
+  }
+
+  return { truckTrips, importedCount, primaryTripId };
+}
+
+function ensureSheetColumns(
+  sheetTitle: string,
+  headerRow: string[],
+  normalizedHeaders: string[],
+  candidatesToMatch: string[],
+  headerToCreate: string,
+  columnsAdded: string[],
+  headerUpdates: { range: string; values: string[][] }[]
+): number {
+  const existingIdx = findColIndex(normalizedHeaders, ...candidatesToMatch);
+  if (existingIdx !== -1) return existingIdx;
+  const newIdx = headerRow.length;
+  headerRow.push(headerToCreate);
+  normalizedHeaders.push(normalizeHeader(headerToCreate));
+  columnsAdded.push(headerToCreate);
+  headerUpdates.push({
+    range: `${quoteSheetName(sheetTitle)}!${columnIndexToLetter(newIdx)}1`,
+    values: [[headerToCreate]],
+  });
+  return newIdx;
+}
+
+async function resolveSuratJalanSheetTitle(
+  accessToken: string,
+  config: SheetConnectionConfig
+): Promise<{ title?: string; meta?: SpreadsheetMetadata }> {
+  if (config.suratJalanSheet && config.suratJalanSheet.trim()) {
+    return { title: config.suratJalanSheet.trim() };
+  }
+  try {
+    const meta = await getSpreadsheetMetadata(accessToken, config.spreadsheetId);
+    const found = meta.sheets.find((s) => {
+      if (s.title === config.jadwalSheet || s.title === config.logSheet) return false;
+      const lower = s.title.trim().toLowerCase();
+      return (
+        lower.includes('surat_jalan') ||
+        lower.includes('surat jalan') ||
+        lower.includes('suratjalan') ||
+        lower === 'sj'
+      );
+    });
+    return { title: found?.title, meta };
+  } catch {
+    return {};
+  }
+}
+
+async function syncStopsToSuratJalanTab(params: {
+  accessToken: string;
+  spreadsheetId: string;
+  sjSheetTitle: string;
+  trip: DeliveryTrip;
+  targetStops: DealerStop[];
+  mode: 'checkout' | 'handover';
+  departureDate?: string;
+  departureTime?: string;
+  receiveDate?: string;
+  receiveTime?: string;
+  leadTime?: string;
+  columnsAdded: string[];
+  cachedMeta?: SpreadsheetMetadata;
+}): Promise<boolean> {
+  const {
+    accessToken,
+    spreadsheetId,
+    sjSheetTitle,
+    trip,
+    targetStops,
+    mode,
+    departureDate,
+    departureTime,
+    receiveDate,
+    receiveTime,
+    leadTime,
+    columnsAdded,
+    cachedMeta,
+  } = params;
+
+  const sjRows = await readSheetValues(accessToken, spreadsheetId, sjSheetTitle);
+
+  const resolveStopSJDate = (stop: DealerStop): string => {
+    if (stop.suratJalanDate && stop.suratJalanDate !== '-') return stop.suratJalanDate;
+    if (trip.date && trip.date !== '-') return trip.date;
+    if (departureDate && departureDate !== '-') return departureDate;
+    return getLocalTodayIsoDate();
+  };
+
+  if (sjRows.length === 0) {
+    const rowsToWrite: string[][] = [SURAT_JALAN_HEADERS];
+    targetStops.forEach((stop) => {
+      const effectiveDepDate = departureDate || trip.originDepo.departureDate || '';
+      const effectiveDepTime =
+        departureTime && departureTime !== '-'
+          ? departureTime
+          : trip.originDepo.departureTime !== '-'
+          ? trip.originDepo.departureTime
+          : '';
+      const statusText = mode === 'handover' ? 'Selesai' : 'Dalam Perjalanan';
+      rowsToWrite.push([
+        stop.suratJalanNo !== '-' ? stop.suratJalanNo : '',
+        resolveStopSJDate(stop),
+        stop.salesOrderNo !== '-' ? stop.salesOrderNo : '',
+        stop.salesOrderDate !== '-' ? stop.salesOrderDate : '',
+        stop.dealerCode,
+        stop.dealerName,
+        String(stop.qtyUnit),
+        statusText,
+        effectiveDepDate,
+        effectiveDepTime,
+        mode === 'handover' ? receiveDate || '' : '',
+        mode === 'handover' ? receiveTime || '' : '',
+        mode === 'handover' ? leadTime || stop.travelDurationFromDepo || '' : '',
+      ]);
+    });
+
+    await googleFetch(
+      `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(
+        spreadsheetId
+      )}/values:batchUpdate`,
+      accessToken,
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          valueInputOption: 'USER_ENTERED',
+          data: [
+            {
+              range: `${quoteSheetName(sjSheetTitle)}!A1`,
+              values: rowsToWrite,
+            },
+          ],
+        }),
+      }
+    );
+    return true;
+  }
+
+  const sjHeaderRow = [...sjRows[0]];
+  const sjHeaders = sjHeaderRow.map(normalizeHeader);
+  const sjUpdates: { range: string; values: string[][] }[] = [];
+
+  const idxSJSJ = ensureSheetColumns(
+    sjSheetTitle,
+    sjHeaderRow,
+    sjHeaders,
+    ['no_surat_jalan', 'surat_jalan', 'no_sj', 'no_do', 'sj'],
+    'No_Surat_Jalan',
+    columnsAdded,
+    sjUpdates
+  );
+  const idxSJDate = ensureSheetColumns(
+    sjSheetTitle,
+    sjHeaderRow,
+    sjHeaders,
+    ['tgl_surat_jalan', 'tanggal_surat_jalan', 'tgl_sj', 'tanggal_sj'],
+    'Tgl Surat Jalan',
+    columnsAdded,
+    sjUpdates
+  );
+  const idxSJTglCO = ensureSheetColumns(
+    sjSheetTitle,
+    sjHeaderRow,
+    sjHeaders,
+    ['tgl_check_out', 'tgl_checkout', 'tanggal_check_out', 'tanggal_checkout', 'tgl_berangkat'],
+    'Tgl Check Out',
+    columnsAdded,
+    sjUpdates
+  );
+  const idxSJWaktuCO = ensureSheetColumns(
+    sjSheetTitle,
+    sjHeaderRow,
+    sjHeaders,
+    [
+      'waktu_check_out',
+      'waktu_checkout',
+      'jam_check_out',
+      'jam_checkout',
+      'waktu_berangkat',
+    ],
+    'Waktu Check Out',
+    columnsAdded,
+    sjUpdates
+  );
+  const idxSJTglTerima = ensureSheetColumns(
+    sjSheetTitle,
+    sjHeaderRow,
+    sjHeaders,
+    ['tgl_terima', 'tanggal_terima', 'tgl_serah_terima'],
+    'Tgl Terima',
+    columnsAdded,
+    sjUpdates
+  );
+  const idxSJWaktuTerima = ensureSheetColumns(
+    sjSheetTitle,
+    sjHeaderRow,
+    sjHeaders,
+    ['waktu_terima', 'jam_terima', 'waktu_serah_terima', 'waktu_konfirmasi'],
+    'Waktu Terima',
+    columnsAdded,
+    sjUpdates
+  );
+  const idxSJLeadTime = ensureSheetColumns(
+    sjSheetTitle,
+    sjHeaderRow,
+    sjHeaders,
+    ['lead_time', 'leadtime', 'waktu_tempuh', 'durasi'],
+    'Lead Time',
+    columnsAdded,
+    sjUpdates
+  );
+  const idxSJStatus = findColIndex(sjHeaders, 'status', 'status_pengiriman');
+
+  const stopBySJ = new Map<string, DealerStop>();
+  targetStops.forEach((s) => {
+    const key = (s.suratJalanNo || '').trim().toLowerCase();
+    if (key && key !== '-') {
+      stopBySJ.set(key, s);
+    }
+  });
+
+  const matchedSJs = new Set<string>();
+  const effectiveDepDate = departureDate || trip.originDepo.departureDate || '';
+  const effectiveDepTime =
+    departureTime && departureTime !== '-'
+      ? departureTime
+      : trip.originDepo.departureTime !== '-'
+      ? trip.originDepo.departureTime
+      : '';
+
+  sjRows.forEach((r, i) => {
+    if (i === 0) return;
+    const rowSJ = (r[idxSJSJ] || '').trim().toLowerCase();
+    const matchedStop = rowSJ ? stopBySJ.get(rowSJ) : undefined;
+    if (!matchedStop) return;
+
+    matchedSJs.add(rowSJ);
+    const sheetRowNum = i + 1;
+
+    if (!(r[idxSJDate] || '').trim()) {
+      sjUpdates.push({
+        range: `${quoteSheetName(sjSheetTitle)}!${columnIndexToLetter(idxSJDate)}${sheetRowNum}`,
+        values: [[resolveStopSJDate(matchedStop)]],
+      });
+    }
+
+    if (mode === 'checkout') {
+      if (effectiveDepDate) {
+        sjUpdates.push({
+          range: `${quoteSheetName(sjSheetTitle)}!${columnIndexToLetter(
+            idxSJTglCO
+          )}${sheetRowNum}`,
+          values: [[effectiveDepDate]],
+        });
+      }
+      if (effectiveDepTime) {
+        sjUpdates.push({
+          range: `${quoteSheetName(sjSheetTitle)}!${columnIndexToLetter(
+            idxSJWaktuCO
+          )}${sheetRowNum}`,
+          values: [[effectiveDepTime]],
+        });
+      }
+      if (idxSJStatus !== -1) {
+        const curStatus = (r[idxSJStatus] || '').trim().toLowerCase();
+        if (!curStatus || curStatus.includes('menunggu') || curStatus === 'pending') {
+          sjUpdates.push({
+            range: `${quoteSheetName(sjSheetTitle)}!${columnIndexToLetter(
+              idxSJStatus
+            )}${sheetRowNum}`,
+            values: [['Dalam Perjalanan']],
+          });
+        }
+      }
+    } else {
+      if (!(r[idxSJTglCO] || '').trim() && effectiveDepDate) {
+        sjUpdates.push({
+          range: `${quoteSheetName(sjSheetTitle)}!${columnIndexToLetter(
+            idxSJTglCO
+          )}${sheetRowNum}`,
+          values: [[effectiveDepDate]],
+        });
+      }
+      if (!(r[idxSJWaktuCO] || '').trim() && effectiveDepTime) {
+        sjUpdates.push({
+          range: `${quoteSheetName(sjSheetTitle)}!${columnIndexToLetter(
+            idxSJWaktuCO
+          )}${sheetRowNum}`,
+          values: [[effectiveDepTime]],
+        });
+      }
+      sjUpdates.push(
+        {
+          range: `${quoteSheetName(sjSheetTitle)}!${columnIndexToLetter(
+            idxSJTglTerima
+          )}${sheetRowNum}`,
+          values: [[receiveDate || '']],
+        },
+        {
+          range: `${quoteSheetName(sjSheetTitle)}!${columnIndexToLetter(
+            idxSJWaktuTerima
+          )}${sheetRowNum}`,
+          values: [[receiveTime || '']],
+        },
+        {
+          range: `${quoteSheetName(sjSheetTitle)}!${columnIndexToLetter(
+            idxSJLeadTime
+          )}${sheetRowNum}`,
+          values: [[leadTime || matchedStop.travelDurationFromDepo || '']],
+        }
+      );
+      if (idxSJStatus !== -1) {
+        sjUpdates.push({
+          range: `${quoteSheetName(sjSheetTitle)}!${columnIndexToLetter(
+            idxSJStatus
+          )}${sheetRowNum}`,
+          values: [['Selesai']],
+        });
+      }
+    }
+  });
+
+  if (sjHeaderRow.length > sjRows[0].length) {
+    const metaForSJ = cachedMeta || (await getSpreadsheetMetadata(accessToken, spreadsheetId));
+    const sjTab = metaForSJ.sheets.find((s) => s.title === sjSheetTitle);
+    const currentSJCols = sjTab?.columnCount ?? sjRows[0].length;
+    if (sjTab && sjHeaderRow.length > currentSJCols) {
+      await googleFetch(
+        `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(
+          spreadsheetId
+        )}:batchUpdate`,
+        accessToken,
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            requests: [
+              {
+                appendDimension: {
+                  sheetId: sjTab.sheetId,
+                  dimension: 'COLUMNS',
+                  length: sjHeaderRow.length - currentSJCols,
+                },
+              },
+            ],
+          }),
+        }
+      );
+    }
+  }
+
+  if (sjUpdates.length > 0) {
+    await googleFetch(
+      `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(
+        spreadsheetId
+      )}/values:batchUpdate`,
+      accessToken,
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          valueInputOption: 'USER_ENTERED',
+          data: sjUpdates,
+        }),
+      }
+    );
+  }
+
+  // Append any target stops whose No_Surat_Jalan was not yet present in Surat Jalan tab
+  const missingStops = targetStops.filter((s) => {
+    const key = (s.suratJalanNo || '').trim().toLowerCase();
+    return key && key !== '-' && !matchedSJs.has(key);
+  });
+
+  if (missingStops.length > 0) {
+    const rowsToAppend = missingStops.map((stop) => {
+      const sjDateVal = resolveStopSJDate(stop);
+      const statusText = mode === 'handover' ? 'Selesai' : 'Dalam Perjalanan';
+      return sjHeaders.map((h) => {
+        if (h === 'no_surat_jalan' || h === 'surat_jalan' || h === 'no_sj' || h === 'no_do' || h === 'sj') {
+          return stop.suratJalanNo;
+        }
+        if (h === 'tgl_surat_jalan' || h === 'tanggal_surat_jalan' || h === 'tgl_sj' || h === 'tanggal_sj') {
+          return sjDateVal;
+        }
+        if (h === 'no_sales_order' || h === 'sales_order' || h === 'no_so') {
+          return stop.salesOrderNo !== '-' ? stop.salesOrderNo : '';
+        }
+        if (h === 'tgl_sales_order' || h === 'tgl_so') {
+          return stop.salesOrderDate !== '-' ? stop.salesOrderDate : '';
+        }
+        if (h === 'kode_dealer' || h === 'dealer_code') return stop.dealerCode;
+        if (h === 'nama_dealer' || h === 'dealer' || h === 'dealer_name') return stop.dealerName;
+        if (h === 'qty_unit' || h === 'jumlah_unit' || h === 'qty') return String(stop.qtyUnit);
+        if (h === 'status' || h === 'status_pengiriman') return statusText;
+        if (h === 'tgl_check_out' || h === 'tgl_checkout' || h === 'tanggal_check_out' || h === 'tanggal_checkout' || h === 'tgl_berangkat') {
+          return effectiveDepDate;
+        }
+        if (h === 'waktu_check_out' || h === 'waktu_checkout' || h === 'jam_check_out' || h === 'jam_checkout' || h === 'waktu_berangkat') {
+          return effectiveDepTime;
+        }
+        if (h === 'tgl_terima' || h === 'tanggal_terima' || h === 'tgl_serah_terima') {
+          return mode === 'handover' ? receiveDate || '' : '';
+        }
+        if (h === 'waktu_terima' || h === 'jam_terima' || h === 'waktu_serah_terima' || h === 'waktu_konfirmasi') {
+          return mode === 'handover' ? receiveTime || '' : '';
+        }
+        if (h === 'lead_time' || h === 'leadtime' || h === 'waktu_tempuh' || h === 'durasi') {
+          return mode === 'handover' ? leadTime || stop.travelDurationFromDepo || '' : '';
+        }
+        if (h === 'no_pol' || h === 'plat' || h === 'nopol') {
+          return trip.vehiclePlate !== '-' ? trip.vehiclePlate : '';
+        }
+        if (h === 'gudang' || h === 'depo' || h === 'gudang_asal') {
+          return formatCleanWarehouseName(trip.originDepo.name);
+        }
+        return '';
+      });
+    });
+
+    const appendRange = encodeURIComponent(`${quoteSheetName(sjSheetTitle)}!A1`);
+    await googleFetch(
+      `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(
+        spreadsheetId
+      )}/values/${appendRange}:append?valueInputOption=USER_ENTERED&insertDataOption=INSERT_ROWS`,
+      accessToken,
+      {
+        method: 'POST',
+        body: JSON.stringify({ values: rowsToAppend }),
+      }
+    );
+  }
+
+  return matchedSJs.size > 0 || missingStops.length > 0 || sjUpdates.length > 0;
+}
+
+async function alignTripSheetColumns(params: {
+  accessToken: string;
+  spreadsheetId: string;
+  sheetTitle: string;
+  rows: string[][];
+  cachedMeta?: SpreadsheetMetadata;
+  ensureDepartureCols?: boolean;
+}): Promise<{
+  rows: string[][];
+  meta?: SpreadsheetMetadata;
+  columnsAdded: string[];
+}> {
+  const {
+    accessToken,
+    spreadsheetId,
+    sheetTitle,
+    ensureDepartureCols = true,
+  } = params;
+  let { rows, cachedMeta: meta } = params;
+  const columnsAdded: string[] = [];
+
+  if (rows.length < 1) {
+    return { rows, meta, columnsAdded };
+  }
+
+  let simRaw = [...rows[0]];
+  let simNorm = simRaw.map(normalizeHeader);
+
+  // Phase 1: Pre-merge legacy split coordinate columns (CheckOut Lat/Lng and Dealer Lat/Lng) before structural shifts
+  const preMergeUpdates: { range: string; values: string[][] }[] = [];
+  const origKoorCO = findColIndex(
+    simNorm,
+    'koordinat_check_out',
+    'koordinat_checkout',
+    'lokasi_checkout',
+    'gps_checkout',
+    'koordinat_berangkat'
+  );
+  const origLatCO = findColIndex(simNorm, 'lat_checkout', 'latitude_checkout', 'lat_berangkat');
+  const origLngCO = findColIndex(simNorm, 'lng_checkout', 'longitude_checkout', 'lng_berangkat');
+
+  const origKoorDealer = simNorm.findIndex(
+    (h) =>
+      h === 'koordinat' ||
+      h === 'koordinat_dealer' ||
+      h === 'koordinat_tujuan' ||
+      h === 'coordinate' ||
+      h === 'coordinates' ||
+      h === 'lokasi' ||
+      h === 'gps'
+  );
+  const origLatDealer = simNorm.findIndex(
+    (h) => h === 'lat' || h === 'latitude' || h === 'lat_dealer' || h === 'lat_tujuan'
+  );
+  const origLngDealer = simNorm.findIndex(
+    (h) =>
+      h === 'lng' ||
+      h === 'lon' ||
+      h === 'long' ||
+      h === 'longitude' ||
+      h === 'lng_dealer' ||
+      h === 'lng_tujuan'
+  );
+
+  const colsToDeleteOrig: number[] = [];
+  if (origKoorCO === -1 && origLatCO !== -1) {
+    simRaw[origLatCO] = 'Koordinat_CheckOut';
+    simNorm[origLatCO] = 'koordinat_check_out';
+    columnsAdded.push('Koordinat_CheckOut');
+    preMergeUpdates.push({
+      range: `${quoteSheetName(sheetTitle)}!${columnIndexToLetter(origLatCO)}1`,
+      values: [['Koordinat_CheckOut']],
+    });
+    if (origLngCO !== -1) {
+      rows.forEach((r, i) => {
+        if (i === 0) return;
+        const latVal = (r[origLatCO] || '').trim();
+        const lngVal = (r[origLngCO] || '').trim();
+        if (latVal && lngVal && !latVal.includes(',')) {
+          preMergeUpdates.push({
+            range: `${quoteSheetName(sheetTitle)}!${columnIndexToLetter(origLatCO)}${i + 1}`,
+            values: [[`${latVal}, ${lngVal}`]],
+          });
+        }
+      });
+      colsToDeleteOrig.push(origLngCO);
+    }
+  } else if (origKoorCO !== -1) {
+    if (origLatCO !== -1 && origLatCO !== origKoorCO) colsToDeleteOrig.push(origLatCO);
+    if (origLngCO !== -1 && origLngCO !== origKoorCO) colsToDeleteOrig.push(origLngCO);
+  }
+
+  // Remove legacy split Dealer Lat / Lng and legacy Koordinat column (replaced by Koordinat_Serah_Terima)
+  if (origKoorDealer !== -1) colsToDeleteOrig.push(origKoorDealer);
+  if (origLatDealer !== -1) colsToDeleteOrig.push(origLatDealer);
+  if (origLngDealer !== -1) colsToDeleteOrig.push(origLngDealer);
+
+  if (preMergeUpdates.length > 0) {
+    await googleFetch(
+      `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(
+        spreadsheetId
+      )}/values:batchUpdate`,
+      accessToken,
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          valueInputOption: 'USER_ENTERED',
+          data: preMergeUpdates,
+        }),
+      }
+    );
+  }
+
+  // Phase 2: Structural changes (delete legacy split cols, move Waktu_Serah_Terima after Koordinat_CheckOut, insert/move Koordinat_Serah_Terima after Waktu_Serah_Terima)
+  const ensureTabInfo = async (): Promise<SheetTabInfo | undefined> => {
+    if (!meta) {
+      meta = await getSpreadsheetMetadata(accessToken, spreadsheetId);
+    }
+    return meta.sheets.find((s) => s.title === sheetTitle);
+  };
+
+  const requests: any[] = [];
+  const headerKeysToWrite = new Set<string>();
+  let gridColsDelta = 0;
+
+  if (colsToDeleteOrig.length > 0) {
+    const tabInfo = await ensureTabInfo();
+    if (tabInfo) {
+      const sortedDesc = Array.from(new Set(colsToDeleteOrig)).sort((a, b) => b - a);
+      for (const delIdx of sortedDesc) {
+        requests.push({
+          deleteDimension: {
+            range: {
+              sheetId: tabInfo.sheetId,
+              dimension: 'COLUMNS',
+              startIndex: delIdx,
+              endIndex: delIdx + 1,
+            },
+          },
+        });
+        gridColsDelta -= 1;
+        simRaw.splice(delIdx, 1);
+        simNorm.splice(delIdx, 1);
+      }
+    }
+  }
+
+  const appendMissingCol = (
+    candidates: string[],
+    headerLabel: string,
+    normKey: string
+  ) => {
+    const idx = findColIndex(simNorm, ...candidates);
+    if (idx === -1) {
+      simRaw.push(headerLabel);
+      simNorm.push(normKey);
+      columnsAdded.push(headerLabel);
+      headerKeysToWrite.add(normKey);
+    }
+  };
+
+  if (ensureDepartureCols) {
+    appendMissingCol(
+      [
+        'tgl_berangkat',
+        'tanggal_berangkat',
+        'tgl_check_out',
+        'tgl_checkout',
+        'tanggal_check_out',
+        'departure_date',
+      ],
+      'Tgl_Berangkat',
+      'tgl_berangkat'
+    );
+    appendMissingCol(
+      [
+        'waktu_berangkat',
+        'jam_berangkat',
+        'waktu_check_out',
+        'waktu_checkout',
+        'jam_check_out',
+        'departure',
+      ],
+      'Waktu_Berangkat',
+      'waktu_berangkat'
+    );
+  }
+
+  appendMissingCol(
+    [
+      'koordinat_check_out',
+      'koordinat_checkout',
+      'lokasi_checkout',
+      'gps_checkout',
+      'koordinat_berangkat',
+    ],
+    'Koordinat_CheckOut',
+    'koordinat_check_out'
+  );
+
+  const ensureGridCapacity = async (requiredCols: number) => {
+    const tabInfo = await ensureTabInfo();
+    if (!tabInfo) return;
+    const initialGridCols = tabInfo.columnCount ?? rows[0].length;
+    const effectiveGridCols = initialGridCols + gridColsDelta;
+    if (requiredCols > effectiveGridCols) {
+      const addLen = requiredCols - effectiveGridCols;
+      requests.push({
+        appendDimension: {
+          sheetId: tabInfo.sheetId,
+          dimension: 'COLUMNS',
+          length: addLen,
+        },
+      });
+      gridColsDelta += addLen;
+    }
+  };
+
+  if (headerKeysToWrite.size > 0) {
+    await ensureGridCapacity(simRaw.length);
+  }
+
+  const alignColumnAfter = async (
+    anchorCandidates: string[],
+    targetCandidates: string[],
+    headerLabel: string,
+    normKey: string
+  ) => {
+    const anchorIdx = findColIndex(simNorm, ...anchorCandidates);
+    if (anchorIdx === -1) return;
+    const existingIdx = findColIndex(simNorm, ...targetCandidates);
+    const targetPos = anchorIdx + 1;
+
+    if (existingIdx === -1) {
+      if (targetPos < simRaw.length) {
+        const tabInfo = await ensureTabInfo();
+        if (tabInfo) {
+          await ensureGridCapacity(targetPos + 1);
+          requests.push({
+            insertDimension: {
+              range: {
+                sheetId: tabInfo.sheetId,
+                dimension: 'COLUMNS',
+                startIndex: targetPos,
+                endIndex: targetPos + 1,
+              },
+              inheritFromBefore: targetPos > 0,
+            },
+          });
+          gridColsDelta += 1;
+        }
+      }
+      simRaw.splice(targetPos, 0, headerLabel);
+      simNorm.splice(targetPos, 0, normKey);
+      columnsAdded.push(headerLabel);
+      headerKeysToWrite.add(normKey);
+      await ensureGridCapacity(simRaw.length);
+    } else if (existingIdx !== targetPos) {
+      const adjustedDest = targetPos > existingIdx ? targetPos - 1 : targetPos;
+      if (adjustedDest !== existingIdx) {
+        const tabInfo = await ensureTabInfo();
+        if (tabInfo) {
+          await ensureGridCapacity(Math.max(simRaw.length, targetPos));
+          requests.push({
+            moveDimension: {
+              source: {
+                sheetId: tabInfo.sheetId,
+                dimension: 'COLUMNS',
+                startIndex: existingIdx,
+                endIndex: existingIdx + 1,
+              },
+              destinationIndex: targetPos,
+            },
+          });
+          const [rawH] = simRaw.splice(existingIdx, 1);
+          const [normH] = simNorm.splice(existingIdx, 1);
+          simRaw.splice(adjustedDest, 0, rawH);
+          simNorm.splice(adjustedDest, 0, normH);
+        }
+      }
+    }
+  };
+
+  // Chain columns cleanly after Koordinat_CheckOut:
+  // Foto_CheckOut -> Tgl_Serah_Terima -> Waktu_Serah_Terima -> Koordinat_Serah_Terima -> Waktu_Tempuh -> Nama_Penerima -> Jabatan_Penerima -> Catatan -> Foto_Serah_Terima
+  await alignColumnAfter(
+    [
+      'koordinat_check_out',
+      'koordinat_checkout',
+      'lokasi_checkout',
+      'gps_checkout',
+      'koordinat_berangkat',
+    ],
+    ['foto_check_out', 'foto_checkout', 'photo_checkout', 'bukti_check_out', 'bukti_checkout'],
+    'Foto_CheckOut',
+    'foto_check_out'
+  );
+  await alignColumnAfter(
+    ['foto_check_out', 'foto_checkout', 'photo_checkout', 'bukti_check_out', 'bukti_checkout'],
+    [
+      'tgl_serah_terima',
+      'tanggal_serah_terima',
+      'tgl_konfirmasi',
+      'tanggal_konfirmasi',
+      'tgl_terima',
+      'tanggal_terima',
+    ],
+    'Tgl_Serah_Terima',
+    'tgl_serah_terima'
+  );
+  await alignColumnAfter(
+    [
+      'tgl_serah_terima',
+      'tanggal_serah_terima',
+      'tgl_konfirmasi',
+      'tanggal_konfirmasi',
+      'tgl_terima',
+      'tanggal_terima',
+    ],
+    [
+      'waktu_serah_terima',
+      'waktu_terima',
+      'waktu_konfirmasi',
+      'jam_serah_terima',
+      'jam_terima',
+    ],
+    'Waktu_Serah_Terima',
+    'waktu_serah_terima'
+  );
+  await alignColumnAfter(
+    [
+      'waktu_serah_terima',
+      'waktu_terima',
+      'waktu_konfirmasi',
+      'jam_serah_terima',
+      'jam_terima',
+    ],
+    [
+      'koordinat_serah_terima',
+      'koordinat_terima',
+      'gps_serah_terima',
+      'lokasi_serah_terima',
+    ],
+    'Koordinat_Serah_Terima',
+    'koordinat_serah_terima'
+  );
+  await alignColumnAfter(
+    [
+      'koordinat_serah_terima',
+      'koordinat_terima',
+      'gps_serah_terima',
+      'lokasi_serah_terima',
+    ],
+    ['waktu_tempuh', 'lead_time', 'leadtime', 'durasi'],
+    'Waktu_Tempuh',
+    'waktu_tempuh'
+  );
+  await alignColumnAfter(
+    ['waktu_tempuh', 'lead_time', 'leadtime', 'durasi'],
+    ['nama_penerima', 'penerima', 'pic_penerima'],
+    'Nama_Penerima',
+    'nama_penerima'
+  );
+  await alignColumnAfter(
+    ['nama_penerima', 'penerima', 'pic_penerima'],
+    ['jabatan_penerima', 'jabatan'],
+    'Jabatan_Penerima',
+    'jabatan_penerima'
+  );
+  await alignColumnAfter(
+    ['jabatan_penerima', 'jabatan'],
+    ['catatan', 'notes', 'keterangan'],
+    'Catatan',
+    'catatan'
+  );
+  await alignColumnAfter(
+    ['catatan', 'notes', 'keterangan'],
+    [
+      'foto_serah_terima',
+      'foto_terima',
+      'foto_konfirmasi',
+      'photo_handover',
+      'bukti_serah_terima',
+    ],
+    'Foto_Serah_Terima',
+    'foto_serah_terima'
+  );
+
+  // Final safety check on grid columnCount
+  if (headerKeysToWrite.size > 0 || requests.length > 0) {
+    await ensureGridCapacity(simRaw.length);
+  }
+
+  let structuralChanged = false;
+  if (requests.length > 0) {
+    await googleFetch(
+      `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(
+        spreadsheetId
+      )}:batchUpdate`,
+      accessToken,
+      {
+        method: 'POST',
+        body: JSON.stringify({ requests }),
+      }
+    );
+    structuralChanged = true;
+  }
+
+  if (headerKeysToWrite.size > 0) {
+    const headerUpdates: { range: string; values: string[][] }[] = [];
+    headerKeysToWrite.forEach((normKey) => {
+      const finalIdx = simNorm.findIndex((h) => h === normKey);
+      if (finalIdx !== -1) {
+        headerUpdates.push({
+          range: `${quoteSheetName(sheetTitle)}!${columnIndexToLetter(finalIdx)}1`,
+          values: [[simRaw[finalIdx]]],
+        });
+      }
+    });
+    if (headerUpdates.length > 0) {
+      await googleFetch(
+        `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(
+          spreadsheetId
+        )}/values:batchUpdate`,
+        accessToken,
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            valueInputOption: 'USER_ENTERED',
+            data: headerUpdates,
+          }),
+        }
+      );
+      structuralChanged = true;
+    }
+  }
+
+  if (structuralChanged) {
+    rows = await readSheetValues(accessToken, spreadsheetId, sheetTitle);
+  }
+
+  // Backfill blank Waktu_Tempuh for rows that already have Waktu_Berangkat & Waktu_Serah_Terima
+  if (rows.length > 1) {
+    const liveNorm = rows[0].map(normalizeHeader);
+    const liveCol = (...c: string[]) => findColIndex(liveNorm, ...c);
+    const lDepDate = liveCol(
+      'tgl_berangkat',
+      'tanggal_berangkat',
+      'tgl_check_out',
+      'tgl_checkout',
+      'departure_date'
+    );
+    const lDepTime = liveCol(
+      'waktu_berangkat',
+      'jam_berangkat',
+      'waktu_check_out',
+      'waktu_checkout',
+      'departure'
+    );
+    const lRecDate = liveCol(
+      'tgl_serah_terima',
+      'tanggal_serah_terima',
+      'tgl_konfirmasi',
+      'tanggal_konfirmasi',
+      'tgl_terima',
+      'tanggal_terima'
+    );
+    const lRecTime = liveCol(
+      'waktu_serah_terima',
+      'waktu_terima',
+      'waktu_konfirmasi',
+      'jam_serah_terima',
+      'jam_terima'
+    );
+    const lTempuh = liveCol('waktu_tempuh', 'lead_time', 'leadtime', 'durasi');
+
+    if (lDepTime !== -1 && lRecTime !== -1 && lTempuh !== -1) {
+      const tempuhBackfills: { range: string; values: string[][] }[] = [];
+      rows.forEach((r, i) => {
+        if (i === 0) return;
+        const depT = (r[lDepTime] || '').trim();
+        const recT = (r[lRecTime] || '').trim();
+        const curTempuh = (r[lTempuh] || '').trim();
+        if (depT && depT !== '-' && recT && recT !== '-' && !curTempuh) {
+          const calc = computeLeadTimeFromCheckout(
+            lDepDate !== -1 ? r[lDepDate] : '',
+            depT,
+            lRecDate !== -1 ? r[lRecDate] : '',
+            recT,
+            ''
+          );
+          if (calc) {
+            tempuhBackfills.push({
+              range: `${quoteSheetName(sheetTitle)}!${columnIndexToLetter(lTempuh)}${i + 1}`,
+              values: [[calc]],
+            });
+          }
+        }
+      });
+      if (tempuhBackfills.length > 0) {
+        await googleFetch(
+          `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(
+            spreadsheetId
+          )}/values:batchUpdate`,
+          accessToken,
+          {
+            method: 'POST',
+            body: JSON.stringify({
+              valueInputOption: 'USER_ENTERED',
+              data: tempuhBackfills,
+            }),
+          }
+        );
+        rows = await readSheetValues(accessToken, spreadsheetId, sheetTitle);
+      }
+    }
+  }
+
+  return { rows, meta, columnsAdded };
+}
+
+export async function mergeLogSheetIntoTripSheet(
+  accessToken: string,
+  config: SheetConnectionConfig,
+  legacyLogSheetTitle?: string
+): Promise<{
+  columnsAdded: string[];
+  backfilledRows: number;
+  backfilledCells: number;
+}> {
+  if (!config.spreadsheetId || !config.jadwalSheet) {
+    return { columnsAdded: [], backfilledRows: 0, backfilledCells: 0 };
+  }
+
+  const rawRows = await readTripSheetValues(accessToken, config.spreadsheetId, config.jadwalSheet);
+  if (rawRows.length === 0) {
+    return { columnsAdded: [], backfilledRows: 0, backfilledCells: 0 };
+  }
+
+  const aligned = await alignTripSheetColumns({
+    accessToken,
+    spreadsheetId: config.spreadsheetId,
+    sheetTitle: config.jadwalSheet,
+    rows: rawRows,
+    ensureDepartureCols: true,
+  });
+
+  const rows = aligned.rows;
+  const columnsAdded = [...aligned.columnsAdded];
+  const sourceLogTab = (legacyLogSheetTitle || config.logSheet || '').trim();
+
+  if (!sourceLogTab || sourceLogTab === config.jadwalSheet || rows.length < 2) {
+    return { columnsAdded, backfilledRows: 0, backfilledCells: 0 };
+  }
+
+  const logRows = await readSheetValues(accessToken, config.spreadsheetId, sourceLogTab).catch(
+    () => [] as string[][]
+  );
+  if (logRows.length < 2) {
+    return { columnsAdded, backfilledRows: 0, backfilledCells: 0 };
+  }
+
+  const lHeaders = logRows[0].map(normalizeHeader);
+  const lCol = (...c: string[]) => findColIndex(lHeaders, ...c);
+  const lSJ = lCol('no_surat_jalan', 'surat_jalan', 'no_sj', 'no_do', 'sj');
+  const lTrip = lCol('trip_code', 'kode_trip');
+  const lDealerCode = lCol('kode_dealer', 'dealer_code');
+  const lDate = lCol(
+    'tgl_konfirmasi',
+    'tanggal_konfirmasi',
+    'tgl_serah_terima',
+    'tanggal_serah_terima',
+    'tgl_terima',
+    'tanggal_terima',
+    'tanggal',
+    'tgl',
+    'date'
+  );
+  const lTime = lCol(
+    'waktu_konfirmasi',
+    'jam_konfirmasi',
+    'waktu_serah_terima',
+    'waktu_terima',
+    'jam_terima',
+    'waktu',
+    'jam',
+    'time'
+  );
+  const lRecipient = lCol('nama_penerima', 'penerima', 'pic_penerima');
+  const lRole = lCol('jabatan_penerima', 'jabatan');
+  const lCoord = lCol('koordinat_gps', 'koordinat_serah_terima', 'koordinat', 'gps', 'lokasi');
+  const lNotes = lCol('catatan', 'notes', 'keterangan');
+
+  interface LegacyLogEntry {
+    date: string;
+    time: string;
+    recipient: string;
+    role: string;
+    coord: string;
+    notes: string;
+  }
+
+  const bySJ = new Map<string, LegacyLogEntry>();
+  const byTripDealer = new Map<string, LegacyLogEntry>();
+
+  logRows.slice(1).forEach((r) => {
+    const sjVal = lSJ !== -1 ? (r[lSJ] || '').trim().toLowerCase() : '';
+    const tripVal = lTrip !== -1 ? (r[lTrip] || '').trim().toLowerCase() : '';
+    const dVal = lDealerCode !== -1 ? (r[lDealerCode] || '').trim().toLowerCase() : '';
+
+    const entry: LegacyLogEntry = {
+      date: lDate !== -1 ? (r[lDate] || '').trim() : '',
+      time: lTime !== -1 ? (r[lTime] || '').trim() : '',
+      recipient: lRecipient !== -1 ? (r[lRecipient] || '').trim() : '',
+      role: lRole !== -1 ? (r[lRole] || '').trim() : '',
+      coord: lCoord !== -1 ? (r[lCoord] || '').trim() : '',
+      notes: lNotes !== -1 ? (r[lNotes] || '').trim() : '',
+    };
+
+    if (sjVal && sjVal !== '-') {
+      bySJ.set(sjVal, entry);
+    }
+    if (tripVal && dVal) {
+      byTripDealer.set(`${tripVal}::${dVal}`, entry);
+    }
+  });
+
+  const tHeaders = rows[0].map(normalizeHeader);
+  const tCol = (...c: string[]) => findColIndex(tHeaders, ...c);
+  const tSJ = tCol('no_surat_jalan', 'surat_jalan', 'no_sj', 'no_do', 'sj');
+  const tTrip = tCol('trip_code', 'kode_trip');
+  const tDealerCode = tCol('kode_dealer', 'dealer_code');
+  const tDepDate = tCol(
+    'tgl_berangkat',
+    'tanggal_berangkat',
+    'tgl_check_out',
+    'tgl_checkout',
+    'departure_date'
+  );
+  const tDepTime = tCol(
+    'waktu_berangkat',
+    'jam_berangkat',
+    'waktu_check_out',
+    'waktu_checkout',
+    'departure'
+  );
+  const tRecDate = tCol(
+    'tgl_serah_terima',
+    'tanggal_serah_terima',
+    'tgl_konfirmasi',
+    'tanggal_konfirmasi',
+    'tgl_terima',
+    'tanggal_terima'
+  );
+  const tRecTime = tCol(
+    'waktu_serah_terima',
+    'waktu_terima',
+    'waktu_konfirmasi',
+    'jam_serah_terima',
+    'jam_terima'
+  );
+  const tCoord = tCol(
+    'koordinat_serah_terima',
+    'koordinat_terima',
+    'gps_serah_terima',
+    'lokasi_serah_terima'
+  );
+  const tTempuh = tCol('waktu_tempuh', 'lead_time', 'leadtime', 'durasi');
+  const tRecipient = tCol('nama_penerima', 'penerima', 'pic_penerima');
+  const tRole = tCol('jabatan_penerima', 'jabatan');
+  const tNotes = tCol('catatan', 'notes', 'keterangan');
+
+  const updates: { range: string; values: string[][] }[] = [];
+  let backfilledRows = 0;
+
+  rows.forEach((r, i) => {
+    if (i === 0) return;
+    const rowSJ = tSJ !== -1 ? (r[tSJ] || '').trim().toLowerCase() : '';
+    const rowTrip = tTrip !== -1 ? (r[tTrip] || '').trim().toLowerCase() : '';
+    const rowDealer = tDealerCode !== -1 ? (r[tDealerCode] || '').trim().toLowerCase() : '';
+
+    const match =
+      (rowSJ && bySJ.get(rowSJ)) ||
+      (rowTrip && rowDealer ? byTripDealer.get(`${rowTrip}::${rowDealer}`) : undefined);
+    if (!match) return;
+
+    const sheetRowNum = i + 1;
+    let rowModified = false;
+
+    const fillIfBlank = (colIdx: number, val: string) => {
+      if (colIdx !== -1 && val && !(r[colIdx] || '').trim()) {
+        updates.push({
+          range: `${quoteSheetName(config.jadwalSheet)}!${columnIndexToLetter(colIdx)}${sheetRowNum}`,
+          values: [[val]],
+        });
+        rowModified = true;
+      }
+    };
+
+    fillIfBlank(tRecDate, match.date);
+    fillIfBlank(tRecTime, match.time);
+    fillIfBlank(tCoord, match.coord);
+    fillIfBlank(tRecipient, match.recipient);
+    fillIfBlank(tRole, match.role);
+    fillIfBlank(tNotes, match.notes);
+
+    const effDepDate = tDepDate !== -1 ? (r[tDepDate] || '').trim() : '';
+    const effDepTime = tDepTime !== -1 ? (r[tDepTime] || '').trim() : '';
+    const effRecDate = (tRecDate !== -1 ? (r[tRecDate] || '').trim() : '') || match.date;
+    const effRecTime = (tRecTime !== -1 ? (r[tRecTime] || '').trim() : '') || match.time;
+    if (tTempuh !== -1 && !(r[tTempuh] || '').trim() && effDepTime && effRecTime) {
+      const calcLead = computeLeadTimeFromCheckout(effDepDate, effDepTime, effRecDate, effRecTime, '');
+      if (calcLead) {
+        fillIfBlank(tTempuh, calcLead);
+      }
+    }
+
+    if (rowModified) {
+      backfilledRows++;
+    }
+  });
+
+  if (updates.length > 0) {
+    await googleFetch(
+      `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(
+        config.spreadsheetId
+      )}/values:batchUpdate`,
+      accessToken,
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          valueInputOption: 'USER_ENTERED',
+          data: updates,
+        }),
+      }
+    );
+  }
+
+  return {
+    columnsAdded,
+    backfilledRows,
+    backfilledCells: updates.length,
+  };
+}
+
+export async function updateStopStatusAndLogInSheet(
+  accessToken: string,
+  config: SheetConnectionConfig,
+  trip: DeliveryTrip,
+  dealerStop: DealerStop,
+  confirmation: HandoverConfirmation
+): Promise<{
+  statusUpdated: boolean;
+  logAppended: boolean;
+  resolvedSuratJalanSheet?: string;
+  uploadedPhotoUrl?: string;
+}> {
+  let statusUpdated = false;
+  let sharedMeta: SpreadsheetMetadata | undefined;
+  let uploadedPhoto: { fileId: string; viewUrl: string; imageUrl: string } | null = null;
+
+  const receiveDate = extractReceiveDate(confirmation);
+  const receiveTime = confirmation.confirmedTime;
+  const handoverCoordVal = `${confirmation.gpsTag.latitude}, ${confirmation.gpsTag.longitude}`;
+  let leadTime = computeLeadTimeFromCheckout(
+    trip.originDepo.departureDate,
+    trip.originDepo.departureTime,
+    receiveDate,
+    receiveTime,
+    dealerStop.travelDurationFromDepo
+  );
+
+  // Upload handover photo to Google Drive first if provided
+  if (confirmation.photoEvidenceUrl) {
+    const safeTime = receiveTime.replace(/[:\s]+/g, '-');
+    const safeSJ = (dealerStop.suratJalanNo || dealerStop.dealerCode || 'SJ').replace(/[^a-zA-Z0-9_-]+/g, '_');
+    uploadedPhoto = await uploadPhotoToGoogleDrive(
+      accessToken,
+      confirmation.photoEvidenceUrl,
+      `SerahTerima_${safeSJ}_${receiveDate}_${safeTime}.jpg`
+    );
+  }
+
+  // 1. Align merged Trip columns & write all handover + photo fields into Trip sheet
+  if (config.jadwalSheet) {
+    const rawRows = await readSheetValues(accessToken, config.spreadsheetId, config.jadwalSheet);
+    if (rawRows.length > 0) {
+      const aligned = await alignTripSheetColumns({
+        accessToken,
+        spreadsheetId: config.spreadsheetId,
+        sheetTitle: config.jadwalSheet,
+        rows: rawRows,
+        cachedMeta: sharedMeta,
+        ensureDepartureCols: false,
+      });
+      const rows = aligned.rows;
+      sharedMeta = aligned.meta;
+      if (!sharedMeta) {
+        sharedMeta = await getSpreadsheetMetadata(accessToken, config.spreadsheetId).catch(
+          () => undefined
+        );
+      }
+
+      const headers = rows[0].map(normalizeHeader);
+      const col = (...candidates: string[]) => findColIndex(headers, ...candidates);
+      const idxSJ = col('no_surat_jalan', 'surat_jalan', 'no_sj', 'no_do');
+      const idxDepartureDate = col(
+        'tgl_berangkat',
+        'tanggal_berangkat',
+        'tgl_check_out',
+        'tgl_checkout',
+        'departure_date'
+      );
+      const idxDeparture = col(
+        'waktu_berangkat',
+        'jam_berangkat',
+        'waktu_check_out',
+        'waktu_checkout',
+        'departure'
+      );
+      const idxStatus = col('status', 'status_pengiriman');
+      const idxReceiveDate = col(
+        'tgl_serah_terima',
+        'tanggal_serah_terima',
+        'tgl_konfirmasi',
+        'tanggal_konfirmasi',
+        'tgl_terima',
+        'tanggal_terima'
+      );
+      const idxTime = col(
+        'waktu_serah_terima',
+        'waktu_terima',
+        'waktu_konfirmasi',
+        'jam_serah_terima',
+        'jam_terima'
+      );
+      const idxHandoverCoord = col(
+        'koordinat_serah_terima',
+        'koordinat_terima',
+        'gps_serah_terima',
+        'lokasi_serah_terima'
+      );
+      const idxLeadTime = col('waktu_tempuh', 'lead_time', 'leadtime', 'durasi');
+      const idxRecipientName = col('nama_penerima', 'penerima', 'pic_penerima');
+      const idxRecipientRole = col('jabatan_penerima', 'jabatan');
+      const idxNotes = col('catatan', 'notes', 'keterangan');
+      const idxHandoverPhoto = col(
+        'foto_serah_terima',
+        'foto_terima',
+        'foto_konfirmasi',
+        'photo_handover',
+        'bukti_serah_terima'
+      );
+
+      if (idxSJ !== -1 && idxStatus !== -1) {
+        const targetRowIdx = rows.findIndex(
+          (r, i) =>
+            i > 0 &&
+            (r[idxSJ] || '').trim().toLowerCase() === dealerStop.suratJalanNo.trim().toLowerCase()
+        );
+
+        if (targetRowIdx !== -1) {
+          const sheetRowNum = targetRowIdx + 1;
+          const rowDepDate =
+            trip.originDepo.departureDate ||
+            (idxDepartureDate !== -1 ? rows[targetRowIdx][idxDepartureDate] : '');
+          const rowDepTime =
+            trip.originDepo.departureTime && trip.originDepo.departureTime !== '-'
+              ? trip.originDepo.departureTime
+              : idxDeparture !== -1
+              ? rows[targetRowIdx][idxDeparture]
+              : '';
+          leadTime =
+            computeLeadTimeFromCheckout(
+              rowDepDate,
+              rowDepTime,
+              receiveDate,
+              receiveTime,
+              dealerStop.travelDurationFromDepo
+            ) || leadTime;
+
+          const updates: { range: string; values: string[][] }[] = [
+            {
+              range: `${quoteSheetName(config.jadwalSheet)}!${columnIndexToLetter(
+                idxStatus
+              )}${sheetRowNum}`,
+              values: [['Selesai']],
+            },
+          ];
+
+          const pushField = (colIdx: number, val: string) => {
+            if (colIdx !== -1) {
+              updates.push({
+                range: `${quoteSheetName(config.jadwalSheet)}!${columnIndexToLetter(
+                  colIdx
+                )}${sheetRowNum}`,
+                values: [[val]],
+              });
+            }
+          };
+
+          pushField(idxReceiveDate, receiveDate);
+          pushField(idxTime, receiveTime);
+          pushField(idxHandoverCoord, handoverCoordVal);
+          if (leadTime) {
+            pushField(idxLeadTime, leadTime);
+          }
+          pushField(idxRecipientName, confirmation.recipientName || '');
+          pushField(idxRecipientRole, confirmation.recipientRole || '');
+          pushField(idxNotes, confirmation.notes || '');
+
+          const handoverPhotoCell = uploadedPhoto
+            ? buildSheetPhotoCellValue(uploadedPhoto.viewUrl, uploadedPhoto.imageUrl, sharedMeta?.locale)
+            : '';
+          if (handoverPhotoCell && idxHandoverPhoto !== -1) {
+            pushField(idxHandoverPhoto, handoverPhotoCell);
+          }
+
+          await googleFetch(
+            `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(
+              config.spreadsheetId
+            )}/values:batchUpdate`,
+            accessToken,
+            {
+              method: 'POST',
+              body: JSON.stringify({
+                valueInputOption: 'USER_ENTERED',
+                data: updates,
+              }),
+            }
+          );
+
+          const tabInfo = sharedMeta?.sheets.find((s) => s.title === config.jadwalSheet);
+          if (handoverPhotoCell && tabInfo) {
+            await setPhotoRowHeights(
+              accessToken,
+              config.spreadsheetId,
+              tabInfo.sheetId,
+              [targetRowIdx],
+              68
+            );
+          }
+
+          statusUpdated = true;
+        }
+      }
+    }
+  }
+
+  // 2. Resolve & update Surat Jalan tab (Tgl Surat Jalan, Tgl Check Out, Waktu Check Out, Tgl Terima, Waktu Terima, Lead Time, Status)
+  const { title: resolvedSJTitle, meta: resolvedMeta } = await resolveSuratJalanSheetTitle(
+    accessToken,
+    config
+  );
+  if (resolvedMeta && !sharedMeta) sharedMeta = resolvedMeta;
+  if (resolvedSJTitle) {
+    const sjColsAdded: string[] = [];
+    const sjDone = await syncStopsToSuratJalanTab({
+      accessToken,
+      spreadsheetId: config.spreadsheetId,
+      sjSheetTitle: resolvedSJTitle,
+      trip,
+      targetStops: [dealerStop],
+      mode: 'handover',
+      departureDate: trip.originDepo.departureDate,
+      departureTime: trip.originDepo.departureTime,
+      receiveDate,
+      receiveTime,
+      leadTime,
+      columnsAdded: sjColsAdded,
+      cachedMeta: sharedMeta,
+    });
+    if (sjDone) statusUpdated = true;
+  }
+
+  return {
+    statusUpdated,
+    logAppended: false,
+    resolvedSuratJalanSheet: resolvedSJTitle,
+    uploadedPhotoUrl: uploadedPhoto?.imageUrl,
+  };
+}
+
+export async function updateWarehouseCheckoutInSheet(
+  accessToken: string,
+  config: SheetConnectionConfig,
+  trip: DeliveryTrip,
+  departureDate: string,
+  departureTime: string,
+  checkoutLocation: GeotagInfo,
+  checkoutPhotoUrl?: string
+): Promise<{
+  updatedRows: number;
+  columnsAdded: string[];
+  resolvedSuratJalanSheet?: string;
+  uploadedPhotoUrl?: string;
+}> {
+  if (!config.jadwalSheet || !config.spreadsheetId) {
+    return { updatedRows: 0, columnsAdded: [] };
+  }
+
+  let uploadedPhoto: { fileId: string; viewUrl: string; imageUrl: string } | null = null;
+  if (checkoutPhotoUrl) {
+    const safePlate = (trip.vehiclePlate || trip.tripCode || 'Armada').replace(/[^a-zA-Z0-9_-]+/g, '_');
+    const safeTime = departureTime.replace(/[:\s]+/g, '-');
+    uploadedPhoto = await uploadPhotoToGoogleDrive(
+      accessToken,
+      checkoutPhotoUrl,
+      `CheckOut_${safePlate}_${departureDate}_${safeTime}.jpg`
+    );
+  }
+
+  const rawRows = await readSheetValues(accessToken, config.spreadsheetId, config.jadwalSheet);
+  if (rawRows.length < 1) {
+    return {
+      updatedRows: 0,
+      columnsAdded: [],
+      uploadedPhotoUrl: uploadedPhoto?.imageUrl,
+    };
+  }
+
+  const aligned = await alignTripSheetColumns({
+    accessToken,
+    spreadsheetId: config.spreadsheetId,
+    sheetTitle: config.jadwalSheet,
+    rows: rawRows,
+    ensureDepartureCols: true,
+  });
+  const rows = aligned.rows;
+  let resolvedMeta = aligned.meta;
+  if (!resolvedMeta) {
+    resolvedMeta = await getSpreadsheetMetadata(accessToken, config.spreadsheetId).catch(
+      () => undefined
+    );
+  }
+  const columnsAdded = [...aligned.columnsAdded];
+
+  const headers = rows[0].map(normalizeHeader);
+  const col = (...candidates: string[]) => findColIndex(headers, ...candidates);
+
+  const idxDepartureDate = col(
+    'tgl_berangkat',
+    'tanggal_berangkat',
+    'tgl_check_out',
+    'tgl_checkout',
+    'tanggal_check_out',
+    'departure_date'
+  );
+  const idxDeparture = col(
+    'waktu_berangkat',
+    'jam_berangkat',
+    'waktu_check_out',
+    'waktu_checkout',
+    'jam_check_out',
+    'departure'
+  );
+  const idxKoordinatCheckout = col(
+    'koordinat_check_out',
+    'koordinat_checkout',
+    'lokasi_checkout',
+    'gps_checkout',
+    'koordinat_berangkat'
+  );
+  const idxFotoCheckout = col(
+    'foto_check_out',
+    'foto_checkout',
+    'photo_checkout',
+    'bukti_check_out',
+    'bukti_checkout'
+  );
+
+  const idxSJ = col('no_surat_jalan', 'surat_jalan', 'no_sj', 'no_do', 'do');
+  const idxPlate = col('no_pol', 'plat', 'plate', 'nopol');
+  const idxStatus = col('status', 'status_pengiriman');
+
+  const tripSJSet = new Set(
+    trip.stops
+      .map((s) => s.suratJalanNo.trim().toLowerCase())
+      .filter((sj) => sj && sj !== '-')
+  );
+  const tripPlate = trip.vehiclePlate.trim().toLowerCase();
+
+  let matchedRowCount = 0;
+  let firstPendingStatusUpdated = false;
+  const singleCoordVal = `${checkoutLocation.latitude}, ${checkoutLocation.longitude}`;
+  const checkoutPhotoCell = uploadedPhoto
+    ? buildSheetPhotoCellValue(uploadedPhoto.viewUrl, uploadedPhoto.imageUrl, resolvedMeta?.locale)
+    : '';
+  const updates: { range: string; values: string[][] }[] = [];
+  const photoRowIndices: number[] = [];
+
+  rows.forEach((r, i) => {
+    if (i === 0) return;
+    const rowSJ = idxSJ !== -1 ? (r[idxSJ] || '').trim().toLowerCase() : '';
+    const rowPlate = idxPlate !== -1 ? (r[idxPlate] || '').trim().toLowerCase() : '';
+
+    const matchesSJ = tripSJSet.size > 0 && rowSJ && tripSJSet.has(rowSJ);
+    const matchesPlate = tripPlate && tripPlate !== '-' && rowPlate === tripPlate;
+
+    if (!matchesSJ && !(tripSJSet.size === 0 && matchesPlate)) {
+      return;
+    }
+
+    matchedRowCount++;
+    const sheetRowNum = i + 1;
+
+    if (idxDepartureDate !== -1) {
+      updates.push({
+        range: `${quoteSheetName(config.jadwalSheet)}!${columnIndexToLetter(
+          idxDepartureDate
+        )}${sheetRowNum}`,
+        values: [[departureDate]],
+      });
+    }
+    if (idxDeparture !== -1) {
+      updates.push({
+        range: `${quoteSheetName(config.jadwalSheet)}!${columnIndexToLetter(
+          idxDeparture
+        )}${sheetRowNum}`,
+        values: [[departureTime]],
+      });
+    }
+    if (idxKoordinatCheckout !== -1) {
+      updates.push({
+        range: `${quoteSheetName(config.jadwalSheet)}!${columnIndexToLetter(
+          idxKoordinatCheckout
+        )}${sheetRowNum}`,
+        values: [[singleCoordVal]],
+      });
+    }
+    if (idxFotoCheckout !== -1 && checkoutPhotoCell) {
+      updates.push({
+        range: `${quoteSheetName(config.jadwalSheet)}!${columnIndexToLetter(
+          idxFotoCheckout
+        )}${sheetRowNum}`,
+        values: [[checkoutPhotoCell]],
+      });
+      photoRowIndices.push(i);
+    }
+
+    if (idxStatus !== -1 && !firstPendingStatusUpdated) {
+      const currentStatus = (r[idxStatus] || '').trim().toLowerCase();
+      if (!currentStatus || currentStatus.includes('menunggu') || currentStatus === 'pending') {
+        updates.push({
+          range: `${quoteSheetName(config.jadwalSheet)}!${columnIndexToLetter(
+            idxStatus
+          )}${sheetRowNum}`,
+          values: [['Dalam Perjalanan']],
+        });
+        firstPendingStatusUpdated = true;
+      }
+    }
+  });
+
+  if (updates.length > 0) {
+    await googleFetch(
+      `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(
+        config.spreadsheetId
+      )}/values:batchUpdate`,
+      accessToken,
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          valueInputOption: 'USER_ENTERED',
+          data: updates,
+        }),
+      }
+    );
+
+    const jadwalTabInfo = resolvedMeta?.sheets.find((s) => s.title === config.jadwalSheet);
+    if (photoRowIndices.length > 0 && jadwalTabInfo) {
+      await setPhotoRowHeights(
+        accessToken,
+        config.spreadsheetId,
+        jadwalTabInfo.sheetId,
+        photoRowIndices,
+        68
+      );
+    }
+  }
+
+  const { title: resolvedSJTitle, meta: metaFromSJ } = await resolveSuratJalanSheetTitle(
+    accessToken,
+    config
+  );
+  if (metaFromSJ && !resolvedMeta) resolvedMeta = metaFromSJ;
+
+  // Ensure & populate Surat Jalan tab columns and rows on Check Out
+  if (resolvedSJTitle && trip.stops.length > 0) {
+    await syncStopsToSuratJalanTab({
+      accessToken,
+      spreadsheetId: config.spreadsheetId,
+      sjSheetTitle: resolvedSJTitle,
+      trip,
+      targetStops: trip.stops,
+      mode: 'checkout',
+      departureDate,
+      departureTime,
+      columnsAdded,
+      cachedMeta: resolvedMeta,
+    });
+  }
+
+  return {
+    updatedRows: matchedRowCount,
+    columnsAdded,
+    resolvedSuratJalanSheet: resolvedSJTitle,
+    uploadedPhotoUrl: uploadedPhoto?.imageUrl,
+  };
+}
+
+export async function resetTripStatusesInSheet(
+  accessToken: string,
+  config: SheetConnectionConfig,
+  vehiclePlateFilter?: string,
+  driverNameFilter?: string,
+  suratJalanNos?: string[]
+): Promise<{ resetRows: number }> {
+  if (!config.jadwalSheet || !config.spreadsheetId) {
+    return { resetRows: 0 };
+  }
+
+  const rows = await readSheetValues(accessToken, config.spreadsheetId, config.jadwalSheet);
+  if (rows.length < 2) {
+    return { resetRows: 0 };
+  }
+
+  const headers = rows[0].map(normalizeHeader);
+  const col = (...candidates: string[]) => findColIndex(headers, ...candidates);
+
+  const idxSJ = col('no_surat_jalan', 'surat_jalan', 'no_sj', 'no_do');
+  const idxPlate = col('no_pol', 'plat', 'plate', 'nopol');
+  const idxDriver = col('nama_driver', 'driver');
+  const idxDepartureDate = col(
+    'tgl_berangkat',
+    'tanggal_berangkat',
+    'tgl_check_out',
+    'tgl_checkout',
+    'departure_date'
+  );
+  const idxDeparture = col(
+    'waktu_berangkat',
+    'jam_berangkat',
+    'waktu_check_out',
+    'waktu_checkout',
+    'departure'
+  );
+  const idxKoordinatCheckout = col(
+    'koordinat_check_out',
+    'koordinat_checkout',
+    'lokasi_checkout',
+    'gps_checkout',
+    'koordinat_berangkat'
+  );
+  const idxFotoCheckout = col(
+    'foto_check_out',
+    'foto_checkout',
+    'photo_checkout',
+    'bukti_check_out',
+    'bukti_checkout'
+  );
+  const idxLatCheckout = col('lat_checkout', 'latitude_checkout', 'lat_berangkat');
+  const idxLngCheckout = col('lng_checkout', 'longitude_checkout', 'lng_berangkat');
+  const idxStatus = col('status', 'status_pengiriman');
+  const idxReceiveDate = col(
+    'tgl_serah_terima',
+    'tanggal_serah_terima',
+    'tgl_konfirmasi',
+    'tanggal_konfirmasi',
+    'tgl_terima',
+    'tanggal_terima'
+  );
+  const idxActionTime = col(
+    'waktu_serah_terima',
+    'waktu_terima',
+    'waktu_konfirmasi',
+    'jam_serah_terima',
+    'jam'
+  );
+  const idxHandoverCoord = col(
+    'koordinat_serah_terima',
+    'koordinat_terima',
+    'gps_serah_terima',
+    'lokasi_serah_terima'
+  );
+  const idxDuration = col('waktu_tempuh', 'lead_time', 'leadtime', 'durasi');
+  const idxRecipientName = col('nama_penerima', 'penerima', 'pic_penerima');
+  const idxRecipientRole = col('jabatan_penerima', 'jabatan');
+  const idxNotes = col('catatan', 'notes', 'keterangan');
+  const idxHandoverPhoto = col(
+    'foto_serah_terima',
+    'foto_terima',
+    'foto_konfirmasi',
+    'photo_handover',
+    'bukti_serah_terima'
+  );
+
+  const plateFilterLower = vehiclePlateFilter?.trim().toLowerCase() || '';
+  const driverFilterLower = driverNameFilter?.trim().toLowerCase() || '';
+  const matchedSJs = new Set<string>(
+    (suratJalanNos || []).map((s) => s.trim().toLowerCase()).filter((s) => s && s !== '-')
+  );
+
+  const updates: { range: string; values: string[][] }[] = [];
+  let resetRows = 0;
+
+  rows.forEach((r, i) => {
+    if (i === 0) return;
+    if (plateFilterLower && idxPlate !== -1) {
+      const rowPlate = (r[idxPlate] || '').trim().toLowerCase();
+      if (rowPlate !== plateFilterLower) return;
+    } else if (driverFilterLower && idxDriver !== -1) {
+      const rowDriver = (r[idxDriver] || '').trim().toLowerCase();
+      if (rowDriver !== driverFilterLower) return;
+    }
+
+    resetRows++;
+    if (idxSJ !== -1) {
+      const rowSJ = (r[idxSJ] || '').trim().toLowerCase();
+      if (rowSJ && rowSJ !== '-') matchedSJs.add(rowSJ);
+    }
+
+    const sheetRowNum = i + 1;
+    const clearCol = (colIdx: number, val = '') => {
+      if (colIdx !== -1) {
+        updates.push({
+          range: `${quoteSheetName(config.jadwalSheet)}!${columnIndexToLetter(
+            colIdx
+          )}${sheetRowNum}`,
+          values: [[val]],
+        });
+      }
+    };
+
+    clearCol(idxDepartureDate, '');
+    clearCol(idxDeparture, '');
+    clearCol(idxKoordinatCheckout, '');
+    clearCol(idxFotoCheckout, '');
+    clearCol(idxLatCheckout, '');
+    clearCol(idxLngCheckout, '');
+    clearCol(idxStatus, 'Menunggu');
+    clearCol(idxReceiveDate, '');
+    clearCol(idxActionTime, '');
+    clearCol(idxHandoverCoord, '');
+    clearCol(idxDuration, '');
+    clearCol(idxRecipientName, '');
+    clearCol(idxRecipientRole, '');
+    clearCol(idxNotes, '');
+    clearCol(idxHandoverPhoto, '');
+  });
+
+  if (updates.length > 0) {
+    await googleFetch(
+      `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(
+        config.spreadsheetId
+      )}/values:batchUpdate`,
+      accessToken,
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          valueInputOption: 'USER_ENTERED',
+          data: updates,
+        }),
+      }
+    );
+  }
+
+  // Also reset check-out, receive, lead time & status in Surat Jalan tab (keep Tgl Surat Jalan intact)
+  const { title: resolvedSJTitle } = await resolveSuratJalanSheetTitle(accessToken, config);
+  if (resolvedSJTitle) {
+    const sjRows = await readSheetValues(
+      accessToken,
+      config.spreadsheetId,
+      resolvedSJTitle
+    );
+    if (sjRows.length >= 2) {
+      const sjHeaders = sjRows[0].map(normalizeHeader);
+      const sjCol = (...candidates: string[]) => findColIndex(sjHeaders, ...candidates);
+
+      const sSJ = sjCol('no_surat_jalan', 'surat_jalan', 'no_sj', 'no_do', 'sj');
+      const sPlate = sjCol('no_pol', 'plat', 'plate', 'nopol');
+      const sDriver = sjCol('nama_driver', 'driver');
+      const sTglCO = sjCol(
+        'tgl_check_out',
+        'tgl_checkout',
+        'tanggal_check_out',
+        'tanggal_checkout',
+        'tgl_berangkat'
+      );
+      const sWaktuCO = sjCol(
+        'waktu_check_out',
+        'waktu_checkout',
+        'jam_check_out',
+        'jam_checkout',
+        'waktu_berangkat'
+      );
+      const sTglTerima = sjCol('tgl_terima', 'tanggal_terima', 'tgl_serah_terima');
+      const sWaktuTerima = sjCol(
+        'waktu_terima',
+        'jam_terima',
+        'waktu_serah_terima',
+        'waktu_konfirmasi'
+      );
+      const sLeadTime = sjCol('lead_time', 'leadtime', 'waktu_tempuh', 'durasi');
+      const sStatus = sjCol('status', 'status_pengiriman');
+
+      const sjUpdates: { range: string; values: string[][] }[] = [];
+      const hasRowFilter = Boolean(plateFilterLower || driverFilterLower);
+
+      sjRows.forEach((r, i) => {
+        if (i === 0) return;
+        const rowSJ = sSJ !== -1 ? (r[sSJ] || '').trim().toLowerCase() : '';
+        if (hasRowFilter) {
+          const matchBySJ = matchedSJs.size > 0 && rowSJ && matchedSJs.has(rowSJ);
+          const matchByPlate =
+            plateFilterLower && sPlate !== -1
+              ? (r[sPlate] || '').trim().toLowerCase() === plateFilterLower
+              : false;
+          const matchByDriver =
+            driverFilterLower && sDriver !== -1
+              ? (r[sDriver] || '').trim().toLowerCase() === driverFilterLower
+              : false;
+          if (!matchBySJ && !matchByPlate && !matchByDriver) return;
+        }
+
+        const sheetRowNum = i + 1;
+        const clearSJCol = (colIdx: number, val = '') => {
+          if (colIdx !== -1) {
+            sjUpdates.push({
+              range: `${quoteSheetName(resolvedSJTitle)}!${columnIndexToLetter(
+                colIdx
+              )}${sheetRowNum}`,
+              values: [[val]],
+            });
+          }
+        };
+
+        clearSJCol(sTglCO, '');
+        clearSJCol(sWaktuCO, '');
+        clearSJCol(sTglTerima, '');
+        clearSJCol(sWaktuTerima, '');
+        clearSJCol(sLeadTime, '');
+        clearSJCol(sStatus, 'Menunggu');
+      });
+
+      if (sjUpdates.length > 0) {
+        await googleFetch(
+          `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(
+            config.spreadsheetId
+          )}/values:batchUpdate`,
+          accessToken,
+          {
+            method: 'POST',
+            body: JSON.stringify({
+              valueInputOption: 'USER_ENTERED',
+              data: sjUpdates,
+            }),
+          }
+        );
+      }
+    }
+  }
+
+  return { resetRows };
+}
