@@ -65,7 +65,7 @@ export const PublicTrackingView: React.FC<PublicTrackingViewProps> = ({
           Pelacakan Pengiriman Sepeda Motor
         </h1>
         <p className="text-sm text-slate-600 max-w-lg mx-auto">
-          Lacak status surat jalan, unit motor, dan serah terima dealer langsung dari data Google Sheet.
+          Cek status surat jalan, unit motor, dan serah terima
         </p>
       </div>
 

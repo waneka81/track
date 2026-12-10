@@ -1185,6 +1185,7 @@ export default function App() {
           <DashboardView
             trip={trip}
             armadaTrips={armadaTrips}
+            userRole={userRole}
             onSelectDealer={handleSelectDealer}
             onOpenMap={(tripId) => {
               if (tripId) handleSelectTrip(tripId);
@@ -1196,7 +1197,11 @@ export default function App() {
               if (tripId) handleSelectTrip(tripId);
               setIsCheckoutModalOpen(true);
             }}
-            onResetSimulation={(tripId) => handleRequestResetSimulation(tripId)}
+            onResetSimulation={
+              userRole === 'admin'
+                ? (tripId) => handleRequestResetSimulation(tripId)
+                : undefined
+            }
           />
         )}
 

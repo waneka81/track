@@ -18,6 +18,7 @@ import { formatCleanWarehouseName } from '../data/warehouses';
 interface DashboardViewProps {
   trip: DeliveryTrip;
   armadaTrips?: DeliveryTrip[];
+  userRole?: 'driver' | 'admin' | 'public';
   onSelectDealer: (dealer: DealerStop, tripId?: string) => void;
   onOpenMap?: (tripId?: string) => void;
   onOpenDriverProfile: () => void;
@@ -200,6 +201,7 @@ type TripCardTheme = (typeof TRIP_CARD_THEMES)[number];
 export const DashboardView: React.FC<DashboardViewProps> = ({
   trip,
   armadaTrips,
+  userRole = 'driver',
   onSelectDealer,
   onOpenDriverProfile,
   onOpenSheetsSync,
@@ -464,7 +466,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     tripTheme: TripCardTheme
   ) => {
     const showResetBtn =
-      (metrics.isDeparted || metrics.hasAnyStopStarted) && Boolean(onResetSimulation);
+      userRole === 'admin' &&
+      (metrics.isDeparted || metrics.hasAnyStopStarted) &&
+      Boolean(onResetSimulation);
 
     const formattedDepDate =
       targetTrip.originDepo.departureDate && targetTrip.originDepo.departureDate !== '-'
@@ -509,49 +513,48 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </div>
         </div>
 
-        {/* Middle Row: Departure Date/Time */}
-        <div className={`pt-2 border-t flex items-center justify-between gap-2 text-xs text-slate-700 ${tripTheme.warehouseDivider}`}>
-          <div className="inline-flex items-center gap-1.5 min-w-0">
+        {/* Bottom Row: Departure Date/Time & Check Out Button */}
+        <div className={`pt-2 border-t flex items-center justify-between gap-2 text-[11px] sm:text-xs text-slate-700 ${tripTheme.warehouseDivider}`}>
+          <div className="inline-flex items-center gap-1.5 min-w-0 flex-1 overflow-hidden">
             <Calendar className="w-3.5 h-3.5 text-slate-500 shrink-0" />
-            <span className="text-slate-600 font-medium">Departed:</span>
+            <span className="text-slate-600 font-medium shrink-0">Departed:</span>
             <span
-              className={`font-bold tabular-nums ${
+              className={`font-bold tabular-nums truncate ${
                 metrics.isDeparted ? 'text-slate-900' : 'text-slate-700'
               }`}
+              title={departureInfoText}
             >
               {departureInfoText}
             </span>
           </div>
-        </div>
 
-        {/* Bottom Row: Compact Thumb-Friendly Reset & Check Out Buttons */}
-        {metrics.hasStops && (
-          <div className="flex items-center gap-2">
-            {showResetBtn && (
-              <button
-                type="button"
-                onClick={() => onResetSimulation?.(targetTrip.id)}
-                title="Reset status & check out untuk simulasi ulang"
-                className="flex-1 min-h-[42px] px-3.5 py-2 rounded-xl border border-slate-300/80 bg-white hover:bg-slate-50 active:bg-slate-100 text-slate-700 text-xs sm:text-sm font-semibold transition-colors cursor-pointer inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
-              >
-                <RotateCcw className="w-4 h-4 text-slate-500" />
-                <span>Reset</span>
-              </button>
-            )}
-
+          {metrics.hasStops && (
             <button
               type="button"
               onClick={() => onOpenWarehouseCheckout(targetTrip.id)}
-              className={`min-h-[42px] px-3.5 py-2 rounded-xl text-white text-xs sm:text-sm font-semibold transition-colors cursor-pointer inline-flex items-center justify-center gap-1.5 shadow-xs whitespace-nowrap ${
-                showResetBtn ? 'flex-[1.35]' : 'w-full'
-              } ${
+              className={`px-2.5 py-1.5 sm:px-3 rounded-xl text-white text-[11px] sm:text-xs font-semibold transition-colors cursor-pointer inline-flex items-center justify-center gap-1.5 shadow-xs whitespace-nowrap shrink-0 ${
                 metrics.isDeparted
                   ? 'bg-emerald-700 hover:bg-emerald-800 active:bg-emerald-900'
                   : 'bg-[#B91C24] hover:bg-[#9E161D] active:bg-[#841218]'
               }`}
             >
-              <CheckCircle2 className="w-4 h-4 text-white" />
+              <CheckCircle2 className="w-3.5 h-3.5 text-white shrink-0" />
               <span>Check Out</span>
+            </button>
+          )}
+        </div>
+
+        {/* Admin-Only Reset Action */}
+        {metrics.hasStops && showResetBtn && (
+          <div className="flex items-center justify-end pt-0.5">
+            <button
+              type="button"
+              onClick={() => onResetSimulation?.(targetTrip.id)}
+              title="Reset status & check out untuk simulasi ulang"
+              className="w-full min-h-[38px] px-3 py-1.5 rounded-xl border border-slate-300/80 bg-white hover:bg-slate-50 active:bg-slate-100 text-slate-700 text-xs font-semibold transition-colors cursor-pointer inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
+            >
+              <RotateCcw className="w-3.5 h-3.5 text-slate-500" />
+              <span>Reset</span>
             </button>
           </div>
         )}
@@ -644,7 +647,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 className="relative flex items-stretch gap-2.5 group w-full min-w-0"
               >
                 {/* Left Timeline Indicator */}
-                <div className="relative flex flex-col items-center justify-center shrink-0 w-5.5">
+                <div className="relative flex flex-col items-center justify-center shrink-0 w-[18px]">
                   {index > 0 && (
                     <div
                       className={`absolute top-0 bottom-1/2 w-[2px] z-0 pointer-events-none ${lineColor}`}
@@ -660,10 +663,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   )}
 
                   <div
-                    className={`relative z-10 w-5.5 h-5.5 rounded-full flex items-center justify-center font-bold text-[11px] leading-none shadow-xs shrink-0 select-none ${circleBg}`}
+                    className={`relative z-10 w-[18px] h-[18px] rounded-full flex items-center justify-center font-bold text-[10px] leading-none shadow-xs shrink-0 select-none ${circleBg}`}
                   >
                     {isCompleted ? (
-                      <Check className="w-3 h-3" strokeWidth={3} />
+                      <Check className="w-[11px] h-[11px]" strokeWidth={3} />
                     ) : (
                       index + 1
                     )}
