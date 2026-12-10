@@ -1,6 +1,6 @@
 import React from 'react';
 import { UserRole, RouteAlert } from '../types/logistics';
-import { Truck, LogOut, FileSpreadsheet, Search } from 'lucide-react';
+import { Truck, LogOut, LogIn, FileSpreadsheet } from 'lucide-react';
 import { NotificationCenter } from './NotificationCenter';
 
 interface HeaderNavProps {
@@ -20,8 +20,6 @@ export const HeaderNav: React.FC<HeaderNavProps> = ({
   currentTab,
   onChangeTab,
   userRole,
-  currentUser,
-  googlePhotoUrl,
   onLogout,
   alerts,
   onAcknowledgeAlert,
@@ -29,26 +27,28 @@ export const HeaderNav: React.FC<HeaderNavProps> = ({
   isSheetConnected,
 }) => {
   return (
-    <header className="shrink-0 z-[1100] bg-red-600 text-white shadow-xs">
-      <div className="w-full max-w-[1600px] mx-auto flex items-center justify-between gap-3 sm:gap-6 px-3 sm:px-5 lg:px-6 h-13 sm:h-14">
-        {/* Zone 1: Inverted Brand Lockup (White logo mark & white wordmark on red) */}
-        <div
+    <header className="shrink-0 z-[1100] bg-gradient-to-r from-[#B91C24] via-[#AC1820] to-[#98131A] text-white">
+      <div className="w-full max-w-6xl mx-auto flex items-center justify-between gap-2 sm:gap-6 px-3 sm:px-6 h-14">
+        {/* Zone 1: Brand Logo & Title */}
+        <button
+          type="button"
           onClick={() => onChangeTab(userRole === 'public' ? 'public' : 'dashboard')}
-          className="flex items-center gap-2 cursor-pointer whitespace-nowrap shrink-0 select-none"
+          className="flex items-center gap-2 sm:gap-2.5 cursor-pointer whitespace-nowrap shrink-0 select-none text-left min-w-0"
         >
-          <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg bg-white text-red-600 flex items-center justify-center font-bold shadow-xs">
-            <Truck className="w-4 h-4 sm:w-5 sm:h-5" />
+          <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-white text-[#B91C24] flex items-center justify-center shadow-xs shrink-0">
+            <Truck className="w-4 h-4 sm:w-5 sm:h-5" strokeWidth={2.2} />
           </div>
-          <span className="text-[15px] sm:text-lg font-extrabold tracking-tight text-white">
+          <span className="font-display text-[15px] sm:text-lg font-bold tracking-tight text-white truncate">
             DAMTrack Express
           </span>
-        </div>
+        </button>
 
-        {/* Zone 2: Role-based single-line navigation links on desktop */}
-        <nav className="hidden md:flex items-center gap-5 lg:gap-6 text-xs sm:text-sm font-semibold text-red-100">
+        {/* Zone 2: Clean Desktop Navigation Links */}
+        <nav className="hidden md:flex items-center gap-6 text-sm font-semibold text-white/80">
           {userRole !== 'public' && (
             <>
               <button
+                type="button"
                 onClick={() => onChangeTab('dashboard')}
                 className={`whitespace-nowrap shrink-0 transition-colors cursor-pointer py-1 ${
                   currentTab === 'dashboard'
@@ -56,10 +56,11 @@ export const HeaderNav: React.FC<HeaderNavProps> = ({
                     : 'hover:text-white'
                 }`}
               >
-                Dashboard
+                Beranda
               </button>
 
               <button
+                type="button"
                 onClick={() => onChangeTab('detail')}
                 className={`whitespace-nowrap shrink-0 transition-colors cursor-pointer py-1 ${
                   currentTab === 'detail'
@@ -67,12 +68,13 @@ export const HeaderNav: React.FC<HeaderNavProps> = ({
                     : 'hover:text-white'
                 }`}
               >
-                Detail Pengiriman
+                Detail
               </button>
             </>
           )}
 
           <button
+            type="button"
             onClick={() => onChangeTab('map')}
             className={`whitespace-nowrap shrink-0 transition-colors cursor-pointer py-1 ${
               currentTab === 'map'
@@ -80,11 +82,12 @@ export const HeaderNav: React.FC<HeaderNavProps> = ({
                 : 'hover:text-white'
             }`}
           >
-            Peta Rute
+            Peta
           </button>
 
           {userRole === 'admin' && (
             <button
+              type="button"
               onClick={() => onChangeTab('fleet')}
               className={`whitespace-nowrap shrink-0 transition-colors cursor-pointer py-1 ${
                 currentTab === 'fleet'
@@ -92,12 +95,13 @@ export const HeaderNav: React.FC<HeaderNavProps> = ({
                   : 'hover:text-white'
               }`}
             >
-              Armada Truk
+              Truk
             </button>
           )}
 
           {userRole !== 'public' && (
             <button
+              type="button"
               onClick={() => onChangeTab('profile')}
               className={`whitespace-nowrap shrink-0 transition-colors cursor-pointer py-1 ${
                 currentTab === 'profile'
@@ -105,11 +109,12 @@ export const HeaderNav: React.FC<HeaderNavProps> = ({
                   : 'hover:text-white'
               }`}
             >
-              Profil Driver
+              Profil
             </button>
           )}
 
           <button
+            type="button"
             onClick={() => onChangeTab('public')}
             className={`whitespace-nowrap shrink-0 transition-colors cursor-pointer py-1 ${
               currentTab === 'public'
@@ -117,45 +122,27 @@ export const HeaderNav: React.FC<HeaderNavProps> = ({
                 : 'hover:text-white'
             }`}
           >
-            Lacak Publik
+            Lacak
           </button>
         </nav>
 
-        {/* Zone 3: High-contrast actions */}
+        {/* Zone 3: Simplified Header Actions (No Profile Button, Visible Login/Logout in Portrait) */}
         <div className="flex items-center gap-1 sm:gap-2 shrink-0">
-          {userRole !== 'public' && (
-            <button
-              type="button"
-              onClick={() => onChangeTab('public')}
-              className={`md:hidden p-2 rounded-lg transition-colors cursor-pointer shrink-0 ${
-                currentTab === 'public'
-                  ? 'bg-white text-red-600'
-                  : 'text-white hover:bg-red-700/80'
-              }`}
-              title="Lacak Pengiriman"
-              aria-label="Lacak Pengiriman"
-            >
-              <Search className="w-4 h-4" />
-            </button>
-          )}
-
           <button
             type="button"
             onClick={onOpenSheetsSync}
-            className={`relative flex items-center gap-1.5 px-2 sm:px-2.5 py-1.5 rounded-lg text-xs font-semibold border transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+            className={`flex items-center justify-center gap-1.5 min-w-[36px] min-h-[36px] sm:min-h-[38px] px-2 sm:px-3 rounded-full text-xs font-bold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
               isSheetConnected
-                ? 'bg-white text-red-700 border-white hover:bg-red-50'
-                : 'bg-red-700/70 text-white border-red-400/50 hover:bg-red-700'
+                ? 'bg-white text-slate-900 hover:bg-red-50 shadow-xs'
+                : 'bg-white/15 text-white hover:bg-white/25 border border-white/25'
             }`}
             title="Sinkronisasi Google Sheet & Google Drive"
+            aria-label="Sinkronisasi Google Sheet"
           >
             <FileSpreadsheet
               className={`w-4 h-4 ${isSheetConnected ? 'text-emerald-600' : 'text-white'}`}
             />
-            <span className="hidden sm:inline">Google Sheet</span>
-            {isSheetConnected && (
-              <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0" />
-            )}
+            <span className="hidden sm:inline">Sheet</span>
           </button>
 
           {userRole !== 'public' && (
@@ -166,45 +153,18 @@ export const HeaderNav: React.FC<HeaderNavProps> = ({
             />
           )}
 
-          <div className="hidden sm:flex items-center gap-2">
-            <div className="flex flex-col text-right">
-              <span className="text-[13px] font-bold text-white leading-none">
-                {currentUser}
-              </span>
-              <span className="text-[11px] text-red-100 capitalize mt-0.5">
-                {userRole === 'driver' ? 'Driver' : userRole === 'admin' ? 'Dispatcher Admin' : 'Lacak Publik'}
-              </span>
-            </div>
-            <div
-              onClick={() => {
-                if (userRole !== 'public') {
-                  onChangeTab('profile');
-                }
-              }}
-              className={`w-8 h-8 rounded-full overflow-hidden shrink-0 bg-white text-red-600 font-bold text-xs flex items-center justify-center aspect-square ring-2 ring-white/40 shadow-xs ${
-                userRole !== 'public' ? 'cursor-pointer' : 'cursor-default'
-              }`}
-              title={userRole !== 'public' ? 'Lihat Profil Pengemudi' : 'Lacak Publik'}
-            >
-              {googlePhotoUrl ? (
-                <img
-                  src={googlePhotoUrl}
-                  alt={currentUser}
-                  className="w-full h-full rounded-full object-cover aspect-square block"
-                />
-              ) : (
-                <span>{(currentUser || 'U').slice(0, 2).toUpperCase()}</span>
-              )}
-            </div>
-          </div>
-
           <button
+            type="button"
             onClick={onLogout}
-            className="flex items-center gap-1.5 px-2 sm:px-3 py-1.5 text-xs font-semibold text-white bg-red-700/70 hover:bg-red-700 border border-red-400/40 rounded-lg transition-colors cursor-pointer whitespace-nowrap shrink-0"
-            title="Keluar / Ganti Akun"
+            className="w-9 h-9 sm:w-10 sm:h-10 flex items-center justify-center text-white bg-white/15 hover:bg-white/25 active:bg-white/30 border border-white/25 rounded-full transition-colors cursor-pointer shrink-0"
+            title={userRole === 'public' ? 'Masuk ke Akun' : 'Keluar / Ganti Akun'}
+            aria-label={userRole === 'public' ? 'Masuk' : 'Keluar'}
           >
-            <LogOut className="w-3.5 h-3.5 text-white" />
-            <span className="hidden sm:inline">Keluar</span>
+            {userRole === 'public' ? (
+              <LogIn className="w-4 h-4 text-white shrink-0" />
+            ) : (
+              <LogOut className="w-4 h-4 text-white shrink-0" />
+            )}
           </button>
         </div>
       </div>

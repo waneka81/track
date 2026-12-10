@@ -1,5 +1,5 @@
 import React from 'react';
-import { Home, FileText, Map as MapIcon, Truck, Shield, Search } from 'lucide-react';
+import { Home, FileText, Map as MapIcon, Truck, User, Search } from 'lucide-react';
 import { UserRole } from '../types/logistics';
 
 interface FloatingBottomNavProps {
@@ -61,7 +61,7 @@ export const FloatingBottomNav: React.FC<FloatingBottomNavProps> = ({
           {
             id: 'profile' as const,
             label: 'Profil',
-            icon: Shield,
+            icon: User,
             isActive: currentTab === 'profile',
           },
           {
@@ -75,6 +75,8 @@ export const FloatingBottomNav: React.FC<FloatingBottomNavProps> = ({
   const gridColsClass =
     navItems.length === 2
       ? 'grid-cols-2'
+      : navItems.length === 4
+      ? 'grid-cols-4'
       : navItems.length === 5
       ? 'grid-cols-5'
       : 'grid-cols-6';
@@ -83,9 +85,9 @@ export const FloatingBottomNav: React.FC<FloatingBottomNavProps> = ({
     <nav
       role="navigation"
       aria-label="Navigasi Menu Bawah"
-      className="shrink-0 w-full bg-white border-t border-slate-200 z-[1000] select-none shadow-[0_-2px_10px_rgba(15,23,42,0.05)]"
+      className="shrink-0 w-full bg-white rounded-t-2xl sm:rounded-none border-t border-slate-200/80 z-[1000] select-none shadow-[0_-4px_20px_rgba(15,23,42,0.06)]"
     >
-      <div className={`w-full max-w-[1600px] mx-auto grid ${gridColsClass} h-14 px-1 sm:px-4`}>
+      <div className={`w-full max-w-6xl mx-auto grid ${gridColsClass} h-16 px-1.5 sm:px-6`}>
         {navItems.map((item) => {
           const Icon = item.icon;
           const active = item.isActive;
@@ -95,24 +97,27 @@ export const FloatingBottomNav: React.FC<FloatingBottomNavProps> = ({
               key={item.id}
               type="button"
               onClick={() => onNavigate(item.id)}
-              className="relative flex flex-col items-center justify-center gap-0.5 min-h-[44px] cursor-pointer transition-colors hover:bg-slate-50 active:bg-slate-100"
+              className={`relative flex flex-col items-center justify-center gap-1 min-h-[48px] my-1 rounded-2xl cursor-pointer transition-colors ${
+                active
+                  ? 'bg-red-50/75 text-[#B91C24]'
+                  : 'text-slate-500 hover:text-slate-800 hover:bg-slate-50'
+              }`}
               title={`Buka Menu ${item.label}`}
             >
-              {/* Indikator aktif menempel di tepi atas bar ala Tokopedia */}
               <span
-                className={`absolute top-0 h-[3px] w-7 sm:w-8 rounded-b-full transition-opacity duration-150 ${
-                  active ? 'bg-red-600 opacity-100' : 'opacity-0'
+                className={`absolute top-0 h-[3px] w-10 rounded-b-full transition-opacity duration-150 ${
+                  active ? 'bg-[#B91C24] opacity-100' : 'opacity-0'
                 }`}
               />
               <Icon
-                className={`w-[19px] h-[19px] sm:w-[20px] sm:h-[20px] transition-colors ${
-                  active ? 'text-red-600' : 'text-slate-500'
+                className={`w-[22px] h-[22px] transition-colors ${
+                  active ? 'text-[#B91C24]' : 'text-slate-500'
                 }`}
-                strokeWidth={active ? 2.4 : 1.9}
+                strokeWidth={active ? 2.2 : 1.8}
               />
               <span
-                className={`text-[10px] sm:text-[11px] leading-none tracking-tight whitespace-nowrap transition-colors ${
-                  active ? 'font-bold text-red-600' : 'font-medium text-slate-600'
+                className={`text-[11px] leading-none tracking-tight whitespace-nowrap transition-colors ${
+                  active ? 'font-bold text-[#B91C24]' : 'font-medium text-slate-600'
                 }`}
               >
                 {item.label}

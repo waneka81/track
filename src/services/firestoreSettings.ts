@@ -126,24 +126,27 @@ export async function checkIsFirestoreAdmin(user: User | null): Promise<boolean>
   if (user.email?.toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL) {
     return true;
   }
-  const adminPath = `admins/${user.uid}`;
   try {
     const snap = await getDoc(doc(db, 'admins', user.uid));
     return snap.exists() && snap.data()?.active === true;
   } catch (error) {
-    handleFirestoreError(error, OperationType.GET, adminPath);
+    console.warn('Admin check offline fallback:', error);
+    return false;
   }
 }
 
 export async function fetchPrimarySheetConfig(): Promise<SheetConnectionConfig | null> {
   try {
-    const snap = await getDocFromServer(doc(db, 'appSettings', 'primarySheet'));
+    const snap = await getDocFromServer(doc(db, 'appSettings', 'primarySheet')).catch(async () => {
+      return await getDoc(doc(db, 'appSettings', 'primarySheet'));
+    });
     if (!snap.exists()) {
       return null;
     }
     return mapDocToSheetConfig(snap.data());
   } catch (error) {
-    handleFirestoreError(error, OperationType.GET, PRIMARY_SHEET_DOC_PATH);
+    console.warn('Primary sheet config offline fallback:', error);
+    return null;
   }
 }
 
@@ -160,7 +163,7 @@ export function subscribePrimarySheetConfig(
       }
     },
     (error) => {
-      handleFirestoreError(error, OperationType.GET, PRIMARY_SHEET_DOC_PATH);
+      console.warn('Primary sheet subscription fallback:', error?.message || error);
     }
   );
 }

@@ -52,6 +52,7 @@ export interface DealerStop {
   status: DeliveryStatus;
   actionTime?: string;
   travelDurationFromDepo: string;
+  standardTravelDuration?: string;
   eta: string;
   confirmation?: HandoverConfirmation;
 }
@@ -106,6 +107,7 @@ export interface DeliveryTrip {
 
 export interface FleetTruck {
   id: string;
+  tripCode?: string;
   warehouseId?: WarehouseId;
   warehouseName?: string;
   areaCoverage?: string;

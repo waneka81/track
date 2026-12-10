@@ -33,6 +33,7 @@ import {
   DetectedDriverPlate,
   DriverMappingRecord,
   MASTER_DRIVER_HEADERS,
+  MASTER_DEALER_HEADERS,
   JADWAL_HEADERS,
   listDriveSpreadsheets,
   getSpreadsheetMetadata,
@@ -44,6 +45,8 @@ import {
   parseSheetsToTrips,
   createLogisticsTemplateSpreadsheet,
   addMasterDriverTabToSpreadsheet,
+  addMasterDealerTabToSpreadsheet,
+  applyEtaFormulasToTripSheet,
   exportTripsToSheet,
   mergeLogSheetIntoTripSheet,
   resetTripStatusesInSheet,
@@ -106,13 +109,14 @@ export const GoogleSheetsModal: React.FC<GoogleSheetsModalProps> = ({
   const [unitTab, setUnitTab] = useState(connection?.unitSheet || '');
   const [logTab, setLogTab] = useState(connection?.logSheet || '');
   const [driverTab, setDriverTab] = useState(connection?.driverSheet || '');
+  const [dealerTab, setDealerTab] = useState(connection?.dealerSheet || '');
   const [availablePlates, setAvailablePlates] = useState<DetectedDriverPlate[]>([]);
   const [plateFilter, setPlateFilter] = useState(connection?.vehiclePlateFilter || '');
   const [driverMapping, setDriverMapping] = useState<DriverMappingRecord | null>(null);
   const [hasDriverMappings, setHasDriverMappings] = useState(false);
   const [driverMappingError, setDriverMappingError] = useState<string | null>(null);
   const [showFormatGuide, setShowFormatGuide] = useState(false);
-  const [copiedTab, setCopiedTab] = useState<'master' | 'jadwal' | null>(null);
+  const [copiedTab, setCopiedTab] = useState<'master' | 'dealer' | 'jadwal' | null>(null);
   const [isBusy, setIsBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
@@ -149,9 +153,13 @@ export const GoogleSheetsModal: React.FC<GoogleSheetsModalProps> = ({
     setErrorMsg(msg);
   };
 
-  const handleCopyHeaders = async (type: 'master' | 'jadwal') => {
+  const handleCopyHeaders = async (type: 'master' | 'dealer' | 'jadwal') => {
     const text =
-      type === 'master' ? MASTER_DRIVER_HEADERS.join('\t') : JADWAL_HEADERS.join('\t');
+      type === 'master'
+        ? MASTER_DRIVER_HEADERS.join('\t')
+        : type === 'dealer'
+        ? MASTER_DEALER_HEADERS.join('\t')
+        : JADWAL_HEADERS.join('\t');
     try {
       await navigator.clipboard.writeText(text);
       setCopiedTab(type);
@@ -313,11 +321,20 @@ export const GoogleSheetsModal: React.FC<GoogleSheetsModalProps> = ({
               [detectedJadwal, detectedSuratJalan]
             );
 
+      const detectedDealer =
+        preserveTabs && connection?.dealerSheet && titles.includes(connection.dealerSheet)
+          ? connection.dealerSheet
+          : findTab(
+              ['master_dealer', 'master dealer', 'daftar_dealer', 'dealer_master'],
+              [detectedJadwal, detectedSuratJalan, detectedDriver]
+            );
+
       setJadwalTab(detectedJadwal);
       setSuratJalanTab(detectedSuratJalan);
       setUnitTab(detectedUnit);
       setLogTab(detectedLog);
       setDriverTab(detectedDriver);
+      setDealerTab(detectedDealer);
 
       const mappingRes = await inspectDriverMappingTab(meta.spreadsheetId, detectedDriver);
 
@@ -344,6 +361,7 @@ export const GoogleSheetsModal: React.FC<GoogleSheetsModalProps> = ({
         unitSheet: detectedUnit,
         logSheet: detectedLog,
         driverSheet: detectedDriver || undefined,
+        dealerSheet: detectedDealer || undefined,
         vehiclePlateFilter: detectedFilter || undefined,
         lastSyncedAt: connection?.lastSyncedAt,
       });
@@ -362,7 +380,8 @@ export const GoogleSheetsModal: React.FC<GoogleSheetsModalProps> = ({
     nextUnit: string,
     nextLog: string,
     nextDriver: string = driverTab,
-    nextPlateFilter: string = plateFilter
+    nextPlateFilter: string = plateFilter,
+    nextDealer: string = dealerTab
   ) => {
     const jadwalChanged = nextJadwal !== jadwalTab;
     const driverChanged = nextDriver !== driverTab;
@@ -371,6 +390,7 @@ export const GoogleSheetsModal: React.FC<GoogleSheetsModalProps> = ({
     setUnitTab(nextUnit);
     setLogTab(nextLog);
     setDriverTab(nextDriver);
+    setDealerTab(nextDealer);
     setPlateFilter(nextPlateFilter);
 
     if (selectedMeta) {
@@ -400,6 +420,7 @@ export const GoogleSheetsModal: React.FC<GoogleSheetsModalProps> = ({
         unitSheet: nextUnit,
         logSheet: nextLog,
         driverSheet: nextDriver || undefined,
+        dealerSheet: nextDealer || undefined,
         vehiclePlateFilter: resolvedFilter || undefined,
         lastSyncedAt: connection?.lastSyncedAt,
       });
@@ -461,6 +482,9 @@ export const GoogleSheetsModal: React.FC<GoogleSheetsModalProps> = ({
       const unitRows = unitTab
         ? await readSheetValues(accessToken, selectedMeta.spreadsheetId, unitTab)
         : [];
+      const dealerRows = dealerTab
+        ? await readSheetValues(accessToken, selectedMeta.spreadsheetId, dealerTab)
+        : [];
 
       const { truckTrips, importedCount, primaryTripId } = parseSheetsToTrips(
         jadwalRows,
@@ -472,6 +496,7 @@ export const GoogleSheetsModal: React.FC<GoogleSheetsModalProps> = ({
           allDriverMappings: allMappings,
           userEmailFilter: googleUser?.email || undefined,
           suratJalanRows,
+          dealerRows,
         }
       );
 
@@ -490,16 +515,17 @@ export const GoogleSheetsModal: React.FC<GoogleSheetsModalProps> = ({
         unitSheet: unitTab,
         logSheet: logTab,
         driverSheet: driverTab || undefined,
+        dealerSheet: dealerTab || undefined,
         vehiclePlateFilter: effectivePlateFilter || undefined,
         lastSyncedAt: nowTime,
       });
 
       const filterText = effectivePlateFilter ? ` (Nopol ${effectivePlateFilter})` : '';
       setStatusMsg(
-        `Berhasil memuat ${importedCount} baris pengiriman (${truckTrips.length} armada)${filterText} dari Google Sheet.`
+        `Berhasil memuat ${importedCount} baris pengiriman (${truckTrips.length} trip)${filterText} dari Google Sheet.`
       );
       onNotify(
-        `✓ ${importedCount} jadwal dealer (${truckTrips.length} truk)${filterText} dimuat dari "${selectedMeta.title}".`
+        `✓ ${importedCount} jadwal dealer (${truckTrips.length} trip)${filterText} dimuat dari "${selectedMeta.title}".`
       );
     } catch (err) {
       handleApiError(err);
@@ -540,6 +566,72 @@ export const GoogleSheetsModal: React.FC<GoogleSheetsModalProps> = ({
     });
   };
 
+  const requestAddMasterDealerTab = () => {
+    if (!accessToken || !selectedMeta) return;
+    setConfirmState({
+      payload: {
+        title: 'Konfirmasi Tambah Tab Master_Dealer',
+        description:
+          'Aplikasi akan menambahkan tab "Master_Dealer" sebagai database koordinat dealer & waktu tempuh standar, lalu menghubungkannya ke kolom ETA pada tab Trip.',
+        targetName: selectedMeta.title,
+        details: [
+          'Membuat tab Master_Dealer (Kode_Dealer, Nama_Dealer, Kota, Alamat_Dealer, Gudang, Koordinat, Waktu_Tempuh_Standar)',
+          jadwalTab
+            ? `Menarik daftar dealer unik dari tab "${jadwalTab}" ke Master_Dealer & mengisi rumus ETA`
+            : 'Mengisi header kolom Master_Dealer siap pakai',
+          'Rumus ETA = Waktu_Berangkat + Waktu_Tempuh_Standar (dari Master_Dealer)',
+        ],
+        confirmLabel: 'Tambah Tab Master_Dealer',
+      },
+      action: async () => {
+        const res = await addMasterDealerTabToSpreadsheet(
+          accessToken,
+          selectedMeta.spreadsheetId,
+          allTrips,
+          jadwalTab || undefined
+        );
+        await handleInspectSpreadsheet(selectedMeta.spreadsheetId, true);
+        setDealerTab(res.tabTitle);
+        const msg = `Tab "${res.tabTitle}" siap (${res.dealerCount} dealer disalin${
+          res.etaAppliedRows > 0 ? `, rumus ETA diterapkan pada ${res.etaAppliedRows} baris` : ''
+        }).`;
+        setStatusMsg(msg);
+        onNotify(`✓ ${msg}`);
+      },
+    });
+  };
+
+  const requestApplyEtaFormulas = () => {
+    if (!accessToken || !selectedMeta || !jadwalTab || !dealerTab) return;
+    setConfirmState({
+      payload: {
+        title: 'Terapkan Rumus ETA ke Tab Trip',
+        description: `Mengisi kolom ETA pada tab "${jadwalTab}" dengan rumus otomatis (Waktu_Berangkat + Waktu_Tempuh_Standar) dari tab "${dealerTab}".`,
+        targetName: selectedMeta.title,
+        details: [
+          `Mengacu pada Kode_Dealer / Nama_Dealer di tab "${dealerTab}"`,
+          'Menghitung ETA otomatis setiap kali driver melakukan Check Out Gudang',
+        ],
+        confirmLabel: 'Terapkan Rumus ETA',
+      },
+      action: async () => {
+        const res = await applyEtaFormulasToTripSheet(accessToken, {
+          spreadsheetId: selectedMeta.spreadsheetId,
+          spreadsheetTitle: selectedMeta.title,
+          jadwalSheet: jadwalTab,
+          suratJalanSheet: suratJalanTab,
+          unitSheet: unitTab,
+          logSheet: logTab,
+          driverSheet: driverTab || undefined,
+          dealerSheet: dealerTab,
+        });
+        const msg = `✓ Rumus ETA diterapkan pada ${res.updatedRows} baris di kolom ${res.etaColumnLetter} tab "${jadwalTab}".`;
+        setStatusMsg(msg);
+        onNotify(msg);
+      },
+    });
+  };
+
   const requestCreateTemplate = () => {
     if (!accessToken) return;
     const hasLoadedStops = allTrips.some((t) => t.stops.length > 0);
@@ -549,15 +641,15 @@ export const GoogleSheetsModal: React.FC<GoogleSheetsModalProps> = ({
         title: 'Konfirmasi Buat Google Sheet Baru',
         description: hasLoadedStops
           ? 'Aplikasi akan membuat file Google Spreadsheet baru di Google Drive Anda beserta data jadwal pengiriman yang sedang dimuat.'
-          : 'Aplikasi akan membuat file Google Spreadsheet template kosong baru di Google Drive Anda dengan format terpadu (Trip + Serah Terima + Foto Drive).',
+          : 'Aplikasi akan membuat file Google Spreadsheet template baru di Google Drive Anda dengan format terpadu (Trip + Surat Jalan + Master Dealer + Master Driver).',
         targetName: 'DAMTrack_Logistik_Motor_Honda',
         details: [
-          'Membuat 4 tab terpadu: Jadwal_Pengiriman (sudah termasuk kolom Serah Terima & Foto), Surat_Jalan, Daftar_Unit, dan Master_Driver',
+          'Membuat 4 tab terpadu: Trip (termasuk Serah Terima, Foto & rumus ETA), Surat_Jalan, Master_Dealer (Koordinat & Waktu Tempuh Standar), dan Master_Driver',
           googleUser?.email
             ? `Mendaftarkan ${googleUser.email} sebagai admin di tab Master_Driver`
             : 'Mengisi header mapping email driver pada tab Master_Driver',
           hasLoadedStops
-            ? 'Menyalin baris pengiriman aktif & tautan foto ke template baru'
+            ? 'Menyalin baris pengiriman aktif, master dealer & tautan foto ke template baru'
             : 'Mengisi baris header kolom siap pakai (tanpa data bawaan)',
         ],
         confirmLabel: 'Buat Template Sheet',
@@ -575,9 +667,9 @@ export const GoogleSheetsModal: React.FC<GoogleSheetsModalProps> = ({
           spreadsheetId: createdConfig.spreadsheetId,
           title: createdConfig.spreadsheetTitle,
           sheets: [
-            { sheetId: 0, title: 'Jadwal_Pengiriman' },
+            { sheetId: 0, title: 'Trip' },
             { sheetId: 1, title: 'Surat_Jalan' },
-            { sheetId: 2, title: 'Daftar_Unit' },
+            { sheetId: 2, title: 'Master_Dealer' },
             { sheetId: 3, title: 'Master_Driver' },
           ],
         });
@@ -586,13 +678,14 @@ export const GoogleSheetsModal: React.FC<GoogleSheetsModalProps> = ({
         setUnitTab(createdConfig.unitSheet);
         setLogTab(createdConfig.logSheet);
         setDriverTab(createdConfig.driverSheet || 'Master_Driver');
+        setDealerTab(createdConfig.dealerSheet || 'Master_Dealer');
         await inspectDriverMappingTab(
           createdConfig.spreadsheetId,
           createdConfig.driverSheet || 'Master_Driver'
         );
         await handleLoadDriveFiles();
         setStatusMsg(
-          `Spreadsheet baru "${createdConfig.spreadsheetTitle}" (4 tab terpadu termasuk Surat_Jalan & Master_Driver) berhasil dibuat!`
+          `Spreadsheet baru "${createdConfig.spreadsheetTitle}" (Trip, Surat_Jalan, Master_Dealer & Master_Driver) berhasil dibuat!`
         );
         onNotify(`✓ Template "${createdConfig.spreadsheetTitle}" berhasil dibuat di Google Drive.`);
       },
@@ -601,7 +694,7 @@ export const GoogleSheetsModal: React.FC<GoogleSheetsModalProps> = ({
 
   const requestExportToSheet = () => {
     if (!accessToken || !selectedMeta || !jadwalTab) {
-      setErrorMsg('Pilih file Spreadsheet dan Tab Jadwal terlebih dahulu.');
+      setErrorMsg('Pilih file Spreadsheet dan Tab Trip terlebih dahulu.');
       return;
     }
 
@@ -614,13 +707,13 @@ export const GoogleSheetsModal: React.FC<GoogleSheetsModalProps> = ({
           'Data jadwal yang sudah ada pada tab target di Google Sheet akan diperbarui sesuai kondisi trip saat ini.',
         targetName: selectedMeta.title,
         details: [
-          `Memperbarui tab "${jadwalTab}" dengan ${totalStops} baris terpadu (${allTrips.length} armada · termasuk Penerima, Catatan & tautan Foto)`,
+          `Memperbarui tab "${jadwalTab}" dengan ${totalStops} baris terpadu (${allTrips.length} trip · termasuk Penerima, Catatan & tautan Foto)`,
           suratJalanTab
             ? `Memperbarui tab "${suratJalanTab}" (Tgl Surat Jalan, Check Out, Terima, Lead Time)`
             : 'Tab Surat Jalan tidak dipilih',
-          unitTab
-            ? `Memperbarui tab "${unitTab}" dengan rincian nomor mesin & rangka unit motor`
-            : 'Tab Daftar Unit tidak dipilih (hanya jadwal yang diperbarui)',
+          dealerTab
+            ? `Menggunakan rumus ETA dari tab "${dealerTab}" (Waktu_Berangkat + Waktu_Tempuh_Standar)`
+            : 'Tab Master Dealer belum dipilih (ETA ditulis nilai statis)',
         ],
         confirmLabel: 'Konfirmasi & Kirim Data',
       },
@@ -636,6 +729,7 @@ export const GoogleSheetsModal: React.FC<GoogleSheetsModalProps> = ({
           unitSheet: unitTab,
           logSheet: logTab,
           driverSheet: driverTab || undefined,
+          dealerSheet: dealerTab || undefined,
           vehiclePlateFilter: plateFilter || undefined,
         };
         await exportTripsToSheet(accessToken, activeConfig, allTrips);
@@ -725,6 +819,7 @@ export const GoogleSheetsModal: React.FC<GoogleSheetsModalProps> = ({
           unitSheet: unitTab,
           logSheet: logTab,
           driverSheet: driverTab || undefined,
+          dealerSheet: dealerTab || undefined,
           vehiclePlateFilter: activePlate,
         };
         const res = await resetTripStatusesInSheet(accessToken, activeConfig, activePlate);
@@ -739,6 +834,9 @@ export const GoogleSheetsModal: React.FC<GoogleSheetsModalProps> = ({
           : [];
         const unitRows = unitTab
           ? await readSheetValues(accessToken, selectedMeta.spreadsheetId, unitTab)
+          : [];
+        const dealerRows = dealerTab
+          ? await readSheetValues(accessToken, selectedMeta.spreadsheetId, dealerTab)
           : [];
         const allMappings =
           driverTab && effectiveRole === 'admin'
@@ -756,6 +854,7 @@ export const GoogleSheetsModal: React.FC<GoogleSheetsModalProps> = ({
             allDriverMappings: allMappings,
             userEmailFilter: googleUser?.email || undefined,
             suratJalanRows,
+            dealerRows,
           }
         );
         onApplyImportedTrips(truckTrips, importedCount, primaryTripId);
@@ -781,6 +880,7 @@ export const GoogleSheetsModal: React.FC<GoogleSheetsModalProps> = ({
       unitSheet: unitTab,
       logSheet: logTab,
       driverSheet: driverTab || undefined,
+      dealerSheet: dealerTab || undefined,
     };
 
     setConfirmState({
@@ -1173,6 +1273,56 @@ export const GoogleSheetsModal: React.FC<GoogleSheetsModalProps> = ({
 
 
 
+                      <div>
+                        <div className="flex items-center justify-between gap-1 mb-1">
+                          <label className="block text-[10px] font-semibold text-slate-600">
+                            Tab Master Dealer (Koordinat &amp; ETA)
+                          </label>
+                          {!dealerTab && (
+                            <button
+                              type="button"
+                              onClick={requestAddMasterDealerTab}
+                              disabled={isBusy}
+                              className="text-[10px] font-bold text-emerald-700 hover:text-emerald-800 cursor-pointer disabled:opacity-50"
+                            >
+                              + Buat Tab
+                            </button>
+                          )}
+                        </div>
+                        <select
+                          value={dealerTab}
+                          onChange={(e) =>
+                            handleTabSelectionChange(
+                              jadwalTab,
+                              suratJalanTab,
+                              unitTab,
+                              logTab,
+                              driverTab,
+                              plateFilter,
+                              e.target.value
+                            )
+                          }
+                          className="w-full px-2 py-1.5 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                        >
+                          <option value="">-- Tidak Dipakai --</option>
+                          {selectedMeta.sheets.map((s) => (
+                            <option key={s.sheetId} value={s.title}>
+                              {s.title}
+                            </option>
+                          ))}
+                        </select>
+                        {dealerTab && jadwalTab && (
+                          <button
+                            type="button"
+                            onClick={requestApplyEtaFormulas}
+                            disabled={isBusy}
+                            className="mt-1.5 w-full px-2 py-1 bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 rounded text-[10px] font-semibold cursor-pointer disabled:opacity-50 text-center"
+                          >
+                            Terapkan Rumus ETA ke Tab {jadwalTab}
+                          </button>
+                        )}
+                      </div>
+
                       <div className="bg-emerald-50/80 border border-emerald-200 rounded-lg p-2 flex flex-col justify-between gap-1.5">
                         <div>
                           <span className="block text-[10px] font-bold text-emerald-900">
@@ -1385,7 +1535,7 @@ export const GoogleSheetsModal: React.FC<GoogleSheetsModalProps> = ({
                   </div>
                 )}
 
-                {/* Collapsible Format Sheet Guide for Master_Driver */}
+                {/* Collapsible Format Sheet Guide for Master_Driver & Master_Dealer */}
                 <div className="border border-slate-200 rounded-xl overflow-hidden bg-white">
                   <button
                     type="button"
@@ -1393,7 +1543,7 @@ export const GoogleSheetsModal: React.FC<GoogleSheetsModalProps> = ({
                     className="w-full px-3 py-2.5 flex items-center justify-between text-left bg-slate-50 hover:bg-slate-100 transition-colors cursor-pointer"
                   >
                     <span className="font-bold text-slate-800 text-[11px]">
-                      Format Kolom Tab Master_Driver (Mapping Email Driver → Nopol)
+                      Format Kolom Master_Driver, Master_Dealer &amp; Rumus ETA
                     </span>
                     {showFormatGuide ? (
                       <ChevronUp className="w-4 h-4 text-slate-500 shrink-0" />
@@ -1403,48 +1553,98 @@ export const GoogleSheetsModal: React.FC<GoogleSheetsModalProps> = ({
                   </button>
 
                   {showFormatGuide && (
-                    <div className="p-3 space-y-2.5 border-t border-slate-200 text-[11px] text-slate-700">
-                      <p className="text-[10px] text-slate-600 leading-relaxed">
-                        Tambahkan tab bernama <strong>Master_Driver</strong> di Google Sheet Anda agar setiap driver yang login dengan Google otomatis tersaring ke truk masing-masing:
-                      </p>
+                    <div className="p-3 space-y-3 border-t border-slate-200 text-[11px] text-slate-700">
+                      <div className="space-y-1.5">
+                        <p className="text-[10px] text-slate-600 leading-relaxed">
+                          1. Tab <strong>Master_Dealer</strong> menyimpan lokasi koordinat &amp; waktu tempuh standar (format <code className="font-mono bg-slate-100 px-1 rounded">J:MM</code>, mis. <code className="font-mono bg-slate-100 px-1 rounded">1:30</code>) untuk menghitung kolom <strong>ETA</strong> di tab Trip (<code className="font-mono bg-slate-100 px-1 rounded">Waktu_Berangkat + Waktu_Tempuh_Standar</code>):
+                        </p>
 
-                      <div className="overflow-x-auto border border-slate-200 rounded-lg">
-                        <table className="w-full text-left text-[10px] border-collapse">
-                          <thead className="bg-slate-100 text-slate-700 font-bold">
-                            <tr>
-                              {MASTER_DRIVER_HEADERS.map((h) => (
-                                <th key={h} className="px-2 py-1.5 border-b border-slate-200 whitespace-nowrap">
-                                  {h}
-                                </th>
-                              ))}
-                            </tr>
-                          </thead>
-                          <tbody className="divide-y divide-slate-100 text-slate-600 font-mono">
-                            <tr>
-                              <td className="px-2 py-1.5 whitespace-nowrap">driver1@gmail.com</td>
-                              <td className="px-2 py-1.5 whitespace-nowrap">Budi Santoso</td>
-                              <td className="px-2 py-1.5 whitespace-nowrap">08123456789</td>
-                              <td className="px-2 py-1.5 whitespace-nowrap">B 9102 KXR</td>
-                              <td className="px-2 py-1.5 whitespace-nowrap">DAM Express</td>
-                              <td className="px-2 py-1.5 whitespace-nowrap">Karawang</td>
-                              <td className="px-2 py-1.5 whitespace-nowrap">driver</td>
-                              <td className="px-2 py-1.5 whitespace-nowrap">Aktif</td>
-                            </tr>
-                            <tr>
-                              <td className="px-2 py-1.5 whitespace-nowrap">dispatcher@gmail.com</td>
-                              <td className="px-2 py-1.5 whitespace-nowrap">Admin Logistik</td>
-                              <td className="px-2 py-1.5 whitespace-nowrap">08129876543</td>
-                              <td className="px-2 py-1.5 whitespace-nowrap">-</td>
-                              <td className="px-2 py-1.5 whitespace-nowrap">DAM</td>
-                              <td className="px-2 py-1.5 whitespace-nowrap">Karawang</td>
-                              <td className="px-2 py-1.5 whitespace-nowrap">admin</td>
-                              <td className="px-2 py-1.5 whitespace-nowrap">Aktif</td>
-                            </tr>
-                          </tbody>
-                        </table>
+                        <div className="overflow-x-auto border border-slate-200 rounded-lg">
+                          <table className="w-full text-left text-[10px] border-collapse">
+                            <thead className="bg-slate-100 text-slate-700 font-bold">
+                              <tr>
+                                {MASTER_DEALER_HEADERS.map((h) => (
+                                  <th key={h} className="px-2 py-1.5 border-b border-slate-200 whitespace-nowrap">
+                                    {h}
+                                  </th>
+                                ))}
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-slate-100 text-slate-600 font-mono">
+                              <tr>
+                                <td className="px-2 py-1.5 whitespace-nowrap">DLR-001</td>
+                                <td className="px-2 py-1.5 whitespace-nowrap">Honda Karawang Motor</td>
+                                <td className="px-2 py-1.5 whitespace-nowrap">Karawang</td>
+                                <td className="px-2 py-1.5 whitespace-nowrap">Jl. Tuparev No. 12</td>
+                                <td className="px-2 py-1.5 whitespace-nowrap">Karawang</td>
+                                <td className="px-2 py-1.5 whitespace-nowrap">-6.3065, 107.3025</td>
+                                <td className="px-2 py-1.5 whitespace-nowrap">1:30</td>
+                              </tr>
+                            </tbody>
+                          </table>
+                        </div>
+                      </div>
+
+                      <div className="space-y-1.5">
+                        <p className="text-[10px] text-slate-600 leading-relaxed">
+                          2. Tab <strong>Master_Driver</strong> memetakan Email Google setiap driver ke No. Pol truk masing-masing:
+                        </p>
+
+                        <div className="overflow-x-auto border border-slate-200 rounded-lg">
+                          <table className="w-full text-left text-[10px] border-collapse">
+                            <thead className="bg-slate-100 text-slate-700 font-bold">
+                              <tr>
+                                {MASTER_DRIVER_HEADERS.map((h) => (
+                                  <th key={h} className="px-2 py-1.5 border-b border-slate-200 whitespace-nowrap">
+                                    {h}
+                                  </th>
+                                ))}
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-slate-100 text-slate-600 font-mono">
+                              <tr>
+                                <td className="px-2 py-1.5 whitespace-nowrap">driver1@gmail.com</td>
+                                <td className="px-2 py-1.5 whitespace-nowrap">Budi Santoso</td>
+                                <td className="px-2 py-1.5 whitespace-nowrap">08123456789</td>
+                                <td className="px-2 py-1.5 whitespace-nowrap">B 9102 KXR</td>
+                                <td className="px-2 py-1.5 whitespace-nowrap">DAM Express</td>
+                                <td className="px-2 py-1.5 whitespace-nowrap">Karawang</td>
+                                <td className="px-2 py-1.5 whitespace-nowrap">driver</td>
+                                <td className="px-2 py-1.5 whitespace-nowrap">Aktif</td>
+                              </tr>
+                              <tr>
+                                <td className="px-2 py-1.5 whitespace-nowrap">dispatcher@gmail.com</td>
+                                <td className="px-2 py-1.5 whitespace-nowrap">Admin Logistik</td>
+                                <td className="px-2 py-1.5 whitespace-nowrap">08129876543</td>
+                                <td className="px-2 py-1.5 whitespace-nowrap">-</td>
+                                <td className="px-2 py-1.5 whitespace-nowrap">DAM</td>
+                                <td className="px-2 py-1.5 whitespace-nowrap">Karawang</td>
+                                <td className="px-2 py-1.5 whitespace-nowrap">admin</td>
+                                <td className="px-2 py-1.5 whitespace-nowrap">Aktif</td>
+                              </tr>
+                            </tbody>
+                          </table>
+                        </div>
                       </div>
 
                       <div className="flex flex-wrap gap-2 pt-0.5">
+                        <button
+                          type="button"
+                          onClick={() => handleCopyHeaders('dealer')}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-emerald-700 hover:bg-emerald-800 text-white rounded-lg text-[10px] font-semibold cursor-pointer"
+                        >
+                          {copiedTab === 'dealer' ? (
+                            <Check className="w-3 h-3 text-emerald-200" />
+                          ) : (
+                            <Copy className="w-3 h-3" />
+                          )}
+                          <span>
+                            {copiedTab === 'dealer'
+                              ? 'Header Master_Dealer Disalin!'
+                              : 'Salin Header Master_Dealer'}
+                          </span>
+                        </button>
+
                         <button
                           type="button"
                           onClick={() => handleCopyHeaders('master')}
@@ -1474,8 +1674,8 @@ export const GoogleSheetsModal: React.FC<GoogleSheetsModalProps> = ({
                           )}
                           <span>
                             {copiedTab === 'jadwal'
-                              ? 'Header Jadwal Disalin!'
-                              : 'Salin Header Jadwal_Pengiriman'}
+                              ? 'Header Trip Disalin!'
+                              : 'Salin Header Trip'}
                           </span>
                         </button>
                       </div>

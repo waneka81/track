@@ -20,19 +20,21 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = ({
   return (
     <div className="relative">
       <button
+        type="button"
         onClick={() => setIsOpen(!isOpen)}
-        className={`relative p-2 rounded-lg transition-colors cursor-pointer ${
+        className={`relative min-w-[40px] min-h-[40px] rounded-full flex items-center justify-center transition-colors cursor-pointer ${
           inverted
-            ? 'text-white hover:bg-red-700/80'
+            ? 'text-white hover:bg-white/15 active:bg-white/25'
             : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
         }`}
         title="Pusat Notifikasi"
+        aria-label="Pusat Notifikasi"
       >
-        <Bell className="w-5 h-5" />
+        <Bell className="w-5 h-5" strokeWidth={2} />
         {unreadCount > 0 && (
           <span
-            className={`absolute top-1 right-1 w-4 h-4 rounded-full text-[10px] font-bold flex items-center justify-center ${
-              inverted ? 'bg-white text-red-600 shadow-xs' : 'bg-red-600 text-white'
+            className={`absolute top-1.5 right-1.5 min-w-[16px] h-4 px-1 rounded-full text-[10px] font-bold flex items-center justify-center tabular-nums ${
+              inverted ? 'bg-white text-[#DC1E28] shadow-xs' : 'bg-red-600 text-white'
             }`}
           >
             {unreadCount}
@@ -45,14 +47,16 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = ({
           <div className="fixed inset-0" onClick={() => setIsOpen(false)} />
 
           <div className="relative w-full max-w-lg max-h-[85vh] bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden flex flex-col z-10 animate-in zoom-in-95 duration-150">
-            <div className="p-3.5 sm:p-4 bg-slate-900 text-white flex items-center justify-between shrink-0">
+            <div className="p-4 bg-slate-900 text-white flex items-center justify-between shrink-0">
               <div className="flex items-center gap-2">
                 <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
-                <span className="font-bold text-xs sm:text-sm tracking-wide">Notifikasi Pengiriman</span>
+                <span className="font-bold text-sm tracking-tight">Notifikasi Pengiriman</span>
               </div>
               <button
+                type="button"
                 onClick={() => setIsOpen(false)}
-                className="text-slate-400 hover:text-white p-1 rounded transition-colors cursor-pointer"
+                className="text-slate-300 hover:text-white p-1.5 rounded-lg hover:bg-white/10 transition-colors cursor-pointer"
+                aria-label="Tutup notifikasi"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -60,19 +64,19 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = ({
 
             <div className="flex-1 overflow-y-auto divide-y divide-slate-100 min-h-0">
               {alerts.length === 0 ? (
-                <div className="p-8 text-center text-xs text-slate-500">
+                <div className="p-10 text-center text-sm text-slate-500">
                   Tidak ada notifikasi pengiriman saat ini.
                 </div>
               ) : (
                 alerts.map((alert) => (
                   <div
                     key={alert.id}
-                    className={`p-3.5 transition-colors ${
+                    className={`p-4 transition-colors ${
                       !alert.acknowledged ? 'bg-amber-50/40' : 'bg-white'
                     }`}
                   >
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="flex items-start gap-2">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="flex items-start gap-2.5">
                         {alert.severity === 'urgent' ? (
                           <AlertCircle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
                         ) : alert.severity === 'warning' ? (
@@ -81,18 +85,18 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = ({
                           <Info className="w-4 h-4 text-blue-600 shrink-0 mt-0.5" />
                         )}
                         <div>
-                          <h4 className="text-xs font-bold text-slate-900">{alert.title}</h4>
-                          <p className="text-[11px] text-slate-600 mt-0.5 leading-relaxed">
+                          <h4 className="text-sm font-bold text-slate-900">{alert.title}</h4>
+                          <p className="text-xs text-slate-600 mt-0.5 leading-relaxed">
                             {alert.message}
                           </p>
-                          <div className="flex items-center gap-2 mt-2 text-[10px] text-slate-400 font-mono">
+                          <div className="flex items-center gap-2 mt-2 text-xs text-slate-500 font-mono">
                             <span>{alert.timestamp}</span>
                             <span>·</span>
-                            <span className="text-slate-700 font-bold">{alert.plateNumber}</span>
+                            <span className="text-slate-800 font-bold">{alert.plateNumber}</span>
                             {alert.delayMinutes > 0 && (
                               <>
                                 <span>·</span>
-                                <span className="text-amber-700 font-bold bg-amber-100 px-1 rounded">
+                                <span className="text-amber-700 font-bold">
                                   +{alert.delayMinutes} Menit
                                 </span>
                               </>
@@ -103,15 +107,16 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = ({
 
                       {!alert.acknowledged ? (
                         <button
+                          type="button"
                           onClick={() => onAcknowledge(alert.id)}
-                          className="p-1 rounded bg-slate-100 hover:bg-slate-200 text-slate-600 text-[10px] font-semibold shrink-0 cursor-pointer flex items-center gap-0.5"
+                          className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold shrink-0 cursor-pointer flex items-center gap-1"
                           title="Tandai Sudah Dibaca"
                         >
-                          <Check className="w-3 h-3 text-emerald-600" />
+                          <Check className="w-3.5 h-3.5 text-emerald-600" />
                           <span>OK</span>
                         </button>
                       ) : (
-                        <span className="text-[10px] text-slate-400 shrink-0">Dibaca</span>
+                        <span className="text-xs text-slate-400 shrink-0">Dibaca</span>
                       )}
                     </div>
                   </div>

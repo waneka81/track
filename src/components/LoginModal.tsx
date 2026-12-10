@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { UserRole } from '../types/logistics';
-import { Truck, Lock, User, ArrowRight, Eye, EyeOff } from 'lucide-react';
+import { Truck, Lock, User, ArrowRight, Eye, EyeOff, Building2, Search } from 'lucide-react';
 import { playNotificationChime } from '../utils/audio';
 import { GoogleSignInButton } from './GoogleSignInButton';
 
@@ -32,27 +32,27 @@ export const LoginModal: React.FC<LoginModalProps> = ({ onLogin, onGoogleLogin }
   };
 
   return (
-    <div className="min-h-screen bg-slate-950 flex flex-col justify-center relative overflow-hidden py-12 px-4 sm:px-6 lg:px-8">
-      <div className="absolute inset-0 z-0 opacity-20 bg-gradient-to-br from-red-950 via-slate-950 to-slate-900" />
-
-      <div className="relative z-10 sm:mx-auto sm:w-full sm:max-w-md">
-        {/* Brand Lockup */}
-        <div className="text-center">
-          <div className="inline-flex items-center justify-center w-14 h-14 rounded-2xl bg-red-600 text-white shadow-xl shadow-red-600/30 mb-4 border border-red-400/40">
-            <Truck className="w-8 h-8" />
+    <div className="min-h-screen bg-[#F3F5F8] flex flex-col relative overflow-x-hidden">
+      {/* Top Crimson Brand Header */}
+      <div className="w-full bg-gradient-to-r from-[#DC1E28] via-[#CF1721] to-[#B5121B] pt-10 pb-20 px-4 text-center text-white">
+        <div className="max-w-md mx-auto">
+          <div className="inline-flex items-center justify-center w-14 h-14 rounded-2xl bg-white text-[#DC1E28] shadow-md mb-3.5">
+            <Truck className="w-8 h-8" strokeWidth={2.2} />
           </div>
-          <h1 className="text-2xl sm:text-3xl font-extrabold text-white tracking-tight">
+          <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-white">
             DAMTrack Express
           </h1>
-          <p className="mt-1.5 text-sm text-slate-400 max-w-sm mx-auto">
-            Sistem Monitoring Distribusi Sepeda Motor Terintegrasi Google Sheets
+          <p className="mt-1.5 text-sm text-red-100 max-w-sm mx-auto">
+            Monitoring Distribusi Sepeda Motor Terintegrasi Google Sheets
           </p>
         </div>
+      </div>
 
-        {/* Login Card */}
-        <div className="mt-8 bg-white/95 backdrop-blur-md py-7 px-6 sm:px-8 shadow-2xl rounded-2xl border border-slate-200/80 space-y-5">
+      {/* Overlapping Clean Login Card */}
+      <div className="relative z-10 w-full max-w-md mx-auto px-4 -mt-12 pb-10">
+        <div className="bg-white py-6 px-5 sm:px-7 shadow-[0_8px_30px_rgba(15,23,42,0.08)] rounded-3xl border border-slate-100 space-y-5">
           <div>
-            <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5">
+            <label className="block text-xs font-extrabold text-slate-700 mb-2">
               Pilih Peran Akses
             </label>
             <div className="grid grid-cols-3 gap-2">
@@ -62,13 +62,14 @@ export const LoginModal: React.FC<LoginModalProps> = ({ onLogin, onGoogleLogin }
                   setSelectedRole('driver');
                   setErrorMsg('');
                 }}
-                className={`min-h-[42px] py-2 px-2 text-[13px] font-semibold rounded-lg border text-center transition-all cursor-pointer ${
+                className={`min-h-[44px] py-2 px-2 text-xs sm:text-[13px] font-bold rounded-xl border inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
                   selectedRole === 'driver'
-                    ? 'bg-red-600 text-white border-red-600 shadow-sm'
+                    ? 'bg-[#DC1E28] text-white border-[#DC1E28] shadow-xs'
                     : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
                 }`}
               >
-                🚚 Driver
+                <Truck className="w-3.5 h-3.5 shrink-0" />
+                <span>Driver</span>
               </button>
               <button
                 type="button"
@@ -76,13 +77,14 @@ export const LoginModal: React.FC<LoginModalProps> = ({ onLogin, onGoogleLogin }
                   setSelectedRole('admin');
                   setErrorMsg('');
                 }}
-                className={`min-h-[42px] py-2 px-2 text-[13px] font-semibold rounded-lg border text-center transition-all cursor-pointer ${
+                className={`min-h-[44px] py-2 px-2 text-xs sm:text-[13px] font-bold rounded-xl border inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
                   selectedRole === 'admin'
-                    ? 'bg-red-600 text-white border-red-600 shadow-sm'
+                    ? 'bg-[#DC1E28] text-white border-[#DC1E28] shadow-xs'
                     : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
                 }`}
               >
-                🏢 Dispatcher
+                <Building2 className="w-3.5 h-3.5 shrink-0" />
+                <span>Admin</span>
               </button>
               <button
                 type="button"
@@ -90,20 +92,21 @@ export const LoginModal: React.FC<LoginModalProps> = ({ onLogin, onGoogleLogin }
                   setSelectedRole('public');
                   setErrorMsg('');
                 }}
-                className={`min-h-[42px] py-2 px-2 text-[13px] font-semibold rounded-lg border text-center transition-all cursor-pointer ${
+                className={`min-h-[44px] py-2 px-2 text-xs sm:text-[13px] font-bold rounded-xl border inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
                   selectedRole === 'public'
-                    ? 'bg-red-600 text-white border-red-600 shadow-sm'
+                    ? 'bg-[#DC1E28] text-white border-[#DC1E28] shadow-xs'
                     : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
                 }`}
               >
-                🔍 Lacak Publik
+                <Search className="w-3.5 h-3.5 shrink-0" />
+                <span>Lacak</span>
               </button>
             </div>
           </div>
 
           {/* Primary Google Sign-In */}
-          <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 text-center space-y-2.5">
-            <p className="text-[13px] font-semibold text-slate-800">
+          <div className="bg-slate-50 border border-slate-200/80 rounded-2xl p-4 text-center space-y-2.5">
+            <p className="text-xs sm:text-[13px] font-bold text-slate-800">
               Masuk dengan Akun Google untuk Memuat Data Google Sheets
             </p>
             <div className="flex justify-center">
@@ -130,7 +133,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({ onLogin, onGoogleLogin }
 
           <div className="relative flex items-center justify-center">
             <div className="border-t border-slate-200 w-full" />
-            <span className="bg-white px-2.5 text-xs font-medium text-slate-400 whitespace-nowrap">
+            <span className="bg-white px-3 text-xs font-medium text-slate-400 whitespace-nowrap">
               atau masuk manual
             </span>
             <div className="border-t border-slate-200 w-full" />
@@ -138,11 +141,11 @@ export const LoginModal: React.FC<LoginModalProps> = ({ onLogin, onGoogleLogin }
 
           <form className="space-y-3" onSubmit={handleSubmit}>
             <div>
-              <label className="block text-[13px] font-semibold text-slate-700 mb-1">
+              <label className="block text-xs font-bold text-slate-700 mb-1">
                 Nama Pengguna
               </label>
               <div className="relative">
-                <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-400">
+                <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-400">
                   <User className="w-4 h-4" />
                 </div>
                 <input
@@ -151,17 +154,17 @@ export const LoginModal: React.FC<LoginModalProps> = ({ onLogin, onGoogleLogin }
                   value={username}
                   onChange={(e) => setUsername(e.target.value)}
                   placeholder="Masukkan nama pengguna"
-                  className="w-full pl-9 pr-3 py-2.5 text-sm font-medium border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-red-600 bg-white"
+                  className="w-full pl-10 pr-3 py-2.5 text-sm font-medium border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#DC1E28] bg-slate-50"
                 />
               </div>
             </div>
 
             <div>
-              <label className="block text-[13px] font-semibold text-slate-700 mb-1">
+              <label className="block text-xs font-bold text-slate-700 mb-1">
                 Kata Sandi
               </label>
               <div className="relative">
-                <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-400">
+                <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-400">
                   <Lock className="w-4 h-4" />
                 </div>
                 <input
@@ -170,12 +173,13 @@ export const LoginModal: React.FC<LoginModalProps> = ({ onLogin, onGoogleLogin }
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder="Masukkan kata sandi"
-                  className="w-full pl-9 pr-10 py-2.5 text-sm font-medium border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-red-600 bg-white"
+                  className="w-full pl-10 pr-10 py-2.5 text-sm font-medium border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#DC1E28] bg-slate-50"
                 />
                 <button
                   type="button"
                   onClick={() => setShowPassword(!showPassword)}
-                  className="absolute inset-y-0 right-0 pr-3 flex items-center text-slate-400 hover:text-slate-600"
+                  className="absolute inset-y-0 right-0 pr-3.5 flex items-center text-slate-400 hover:text-slate-600 cursor-pointer"
+                  aria-label={showPassword ? 'Sembunyikan sandi' : 'Lihat sandi'}
                 >
                   {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                 </button>
@@ -183,12 +187,12 @@ export const LoginModal: React.FC<LoginModalProps> = ({ onLogin, onGoogleLogin }
             </div>
 
             {errorMsg && (
-              <p className="text-[13px] text-red-600 font-semibold">{errorMsg}</p>
+              <p className="text-xs text-[#DC1E28] font-bold">{errorMsg}</p>
             )}
 
             <button
               type="submit"
-              className="w-full min-h-[44px] py-2.5 px-4 bg-slate-900 hover:bg-slate-800 text-white font-bold text-sm sm:text-[15px] rounded-lg shadow-sm transition-all cursor-pointer flex items-center justify-center gap-2"
+              className="w-full min-h-[46px] py-2.5 px-4 bg-slate-900 hover:bg-slate-800 text-white font-bold text-sm sm:text-[15px] rounded-xl shadow-xs transition-all cursor-pointer flex items-center justify-center gap-2"
             >
               <span>Masuk ke Aplikasi</span>
               <ArrowRight className="w-4 h-4" />

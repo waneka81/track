@@ -61,6 +61,7 @@ import {
 import {
   formatDurationHHMM,
   computeLeadTimeFromCheckout,
+  computeEtaTime,
 } from './utils/formatDuration';
 
 type ActiveTab = 'dashboard' | 'detail' | 'map' | 'fleet' | 'profile' | 'public';
@@ -141,6 +142,28 @@ export default function App() {
   const trip =
     truckTrips.find((t) => t.id === activeTripId) || truckTrips[0] || emptyFallbackTrip;
 
+  const armadaTrips = useMemo<DeliveryTrip[]>(() => {
+    const populated = truckTrips.filter((t) => t.stops.length > 0);
+    if (populated.length === 0) {
+      return [trip];
+    }
+    const targetPlate = (trip.vehiclePlate || '').trim().toLowerCase();
+    if (targetPlate && targetPlate !== '-') {
+      const byPlate = populated.filter(
+        (t) => (t.vehiclePlate || '').trim().toLowerCase() === targetPlate
+      );
+      if (byPlate.length > 0) return byPlate;
+    }
+    const targetDriver = (trip.driverName || '').trim().toLowerCase();
+    if (targetDriver && targetDriver !== '-') {
+      const byDriver = populated.filter(
+        (t) => (t.driverName || '').trim().toLowerCase() === targetDriver
+      );
+      if (byDriver.length > 0) return byDriver;
+    }
+    return [trip];
+  }, [truckTrips, trip]);
+
   // Fleet derived per truck/No_Pol strictly from imported Google Sheet trips
   const fleet = useMemo<FleetTruck[]>(() => {
     return truckTrips
@@ -151,6 +174,7 @@ export default function App() {
         const activeCoord = nextStop?.coordinates || t.originDepo.coordinates;
         return {
           id: t.id,
+          tripCode: t.tripCode,
           warehouseId: t.originDepo.warehouseId,
           warehouseName: t.originDepo.name,
           areaCoverage: t.originDepo.areaDescription,
@@ -223,6 +247,7 @@ export default function App() {
     tripSnapshot: DeliveryTrip;
   } | null>(null);
 
+
   // Success Toast State
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
@@ -266,6 +291,9 @@ export default function App() {
           suratJalanSheet:
             cloudCfg.suratJalanSheet ||
             (prev?.spreadsheetId === cloudCfg.spreadsheetId ? prev.suratJalanSheet : undefined),
+          dealerSheet:
+            cloudCfg.dealerSheet ||
+            (prev?.spreadsheetId === cloudCfg.spreadsheetId ? prev.dealerSheet : undefined),
           vehiclePlateFilter:
             prev?.spreadsheetId === cloudCfg.spreadsheetId ? prev.vehiclePlateFilter : undefined,
           lastSyncedAt:
@@ -346,9 +374,10 @@ export default function App() {
     try {
       let resolvedDriverTab = config.driverSheet || '';
       let resolvedSuratJalanTab = config.suratJalanSheet || '';
+      let resolvedDealerTab = config.dealerSheet || '';
       const resolvedLogTab = config.logSheet || '';
 
-      if (!resolvedDriverTab || !resolvedSuratJalanTab) {
+      if (!resolvedDriverTab || !resolvedSuratJalanTab || !resolvedDealerTab) {
         const meta = await getSpreadsheetMetadata(accessToken, config.spreadsheetId);
         if (!resolvedDriverTab) {
           const foundDriver = meta.sheets.find((s) =>
@@ -370,6 +399,17 @@ export default function App() {
               )
           );
           resolvedSuratJalanTab = foundSJ ? foundSJ.title : '';
+        }
+        if (!resolvedDealerTab) {
+          const foundDealer = meta.sheets.find(
+            (s) =>
+              s.title !== config.jadwalSheet &&
+              s.title !== config.logSheet &&
+              ['master_dealer', 'master dealer', 'daftar_dealer', 'dealer_master'].some((k) =>
+                s.title.toLowerCase().includes(k)
+              )
+          );
+          resolvedDealerTab = foundDealer ? foundDealer.title : '';
         }
       }
 
@@ -415,6 +455,11 @@ export default function App() {
       const suratJalanRows = resolvedSuratJalanTab
         ? await readSheetValues(accessToken, config.spreadsheetId, resolvedSuratJalanTab)
         : [];
+      const dealerRows = resolvedDealerTab
+        ? await readSheetValues(accessToken, config.spreadsheetId, resolvedDealerTab).catch(
+            () => [] as string[][]
+          )
+        : [];
       const unitRows = config.unitSheet
         ? await readSheetValues(accessToken, config.spreadsheetId, config.unitSheet)
         : [];
@@ -429,6 +474,7 @@ export default function App() {
           allDriverMappings: allMappings,
           userEmailFilter: user.email,
           suratJalanRows,
+          dealerRows,
         }
       );
 
@@ -447,6 +493,7 @@ export default function App() {
           ? {
               ...prev,
               suratJalanSheet: resolvedSuratJalanTab || prev.suratJalanSheet,
+              dealerSheet: resolvedDealerTab || prev.dealerSheet,
               logSheet: resolvedLogTab || prev.logSheet,
               driverSheet: resolvedDriverTab || undefined,
               vehiclePlateFilter: effectivePlateFilter || undefined,
@@ -459,8 +506,8 @@ export default function App() {
       const plateText = primaryTrip?.vehiclePlate && primaryTrip.vehiclePlate !== '-'
         ? ` (${primaryTrip.vehiclePlate})`
         : '';
-      const armadaInfo = parsedTrips.length > 1 ? ` · ${parsedTrips.length} armada` : '';
-      showToast(`✓ ${importedCount} jadwal dimuat untuk ${labelName}${plateText}${armadaInfo}`);
+      const tripCountInfo = parsedTrips.length > 1 ? ` · ${parsedTrips.length} trip` : '';
+      showToast(`✓ ${importedCount} jadwal dimuat untuk ${labelName}${plateText}${tripCountInfo}`);
       return true;
     } catch (err) {
       if (err instanceof GoogleAuthExpiredError) {
@@ -488,6 +535,11 @@ export default function App() {
             cloudCfg.suratJalanSheet ||
             (sheetConnection?.spreadsheetId === cloudCfg.spreadsheetId
               ? sheetConnection.suratJalanSheet
+              : undefined),
+          dealerSheet:
+            cloudCfg.dealerSheet ||
+            (sheetConnection?.spreadsheetId === cloudCfg.spreadsheetId
+              ? sheetConnection.dealerSheet
               : undefined),
           vehiclePlateFilter:
             sheetConnection?.spreadsheetId === cloudCfg.spreadsheetId
@@ -596,7 +648,10 @@ export default function App() {
     } catch {}
   };
 
-  const handleSelectDealer = (dealer: DealerStop) => {
+  const handleSelectDealer = (dealer: DealerStop, tripId?: string) => {
+    if (tripId) {
+      setActiveTripId(tripId);
+    }
     setSelectedDealerId(dealer.id);
     setCurrentTab('detail');
   };
@@ -796,11 +851,14 @@ export default function App() {
       prevTrips.map((prevTrip) => {
         if (prevTrip.id !== targetTrip.id) return prevTrip;
         const hasActiveOrDone = prevTrip.stops.some((s) => s.status !== 'pending');
-        const updatedStops = hasActiveOrDone
-          ? prevTrip.stops
-          : prevTrip.stops.map((s, idx) =>
-              idx === 0 ? { ...s, status: 'in_transit' as const } : s
-            );
+        const updatedStops = prevTrip.stops.map((s, idx) => {
+          const computedEta = computeEtaTime(departureTime, s.standardTravelDuration);
+          const nextEta = computedEta || s.eta;
+          if (!hasActiveOrDone && idx === 0) {
+            return { ...s, status: 'in_transit' as const, eta: nextEta };
+          }
+          return computedEta ? { ...s, eta: nextEta } : s;
+        });
         const allCompleted = updatedStops.every((s) => s.status === 'completed');
 
         return {
@@ -822,17 +880,61 @@ export default function App() {
 
     let sheetUpdated = false;
     let addedColsNote = '';
-    if (sheetConnection && googleAccessToken) {
+    let photoWarningNote = '';
+    let unmatchedWarning = false;
+    if (sheetConnection) {
       try {
-        const res = await updateWarehouseCheckoutInSheet(
-          googleAccessToken,
-          sheetConnection,
-          targetTrip,
-          departureDate,
-          departureTime,
-          actualLocation,
-          photoEvidenceUrl
-        );
+        let activeToken = googleAccessToken;
+        if (!activeToken) {
+          const signInRes = await googleSignIn().catch(() => null);
+          if (!signInRes?.accessToken) {
+            setIsSubmittingCheckout(false);
+            setIsCheckoutModalOpen(false);
+            showToast(
+              `✓ Check out tercatat (${departureTime}), namun Google Sheet belum diperbarui. Silakan hubungkan Google lalu klik Check Out lagi.`
+            );
+            return;
+          }
+          setGoogleUser(signInRes.user);
+          setGoogleAccessToken(signInRes.accessToken);
+          activeToken = signInRes.accessToken;
+        }
+
+        let res;
+        try {
+          res = await updateWarehouseCheckoutInSheet(
+            activeToken,
+            sheetConnection,
+            targetTrip,
+            departureDate,
+            departureTime,
+            actualLocation,
+            photoEvidenceUrl
+          );
+        } catch (err) {
+          if (err instanceof GoogleAuthExpiredError) {
+            clearCachedGoogleToken();
+            setGoogleAccessToken(null);
+            const signInRes = await googleSignIn().catch(() => null);
+            if (!signInRes?.accessToken) {
+              throw err;
+            }
+            setGoogleUser(signInRes.user);
+            setGoogleAccessToken(signInRes.accessToken);
+            res = await updateWarehouseCheckoutInSheet(
+              signInRes.accessToken,
+              sheetConnection,
+              targetTrip,
+              departureDate,
+              departureTime,
+              actualLocation,
+              photoEvidenceUrl
+            );
+          } else {
+            throw err;
+          }
+        }
+
         if (res.uploadedPhotoUrl) {
           const uploadedCheckoutUrl = res.uploadedPhotoUrl;
           setTruckTrips((prevTrips) =>
@@ -849,6 +951,9 @@ export default function App() {
             )
           );
         }
+        if (res.photoUploadWarning) {
+          photoWarningNote = ` · Foto Drive gagal: ${res.photoUploadWarning}`;
+        }
         if (res.updatedRows > 0) {
           sheetUpdated = true;
           if (res.columnsAdded.length > 0) {
@@ -862,19 +967,24 @@ export default function App() {
               ? {
                   ...prev,
                   suratJalanSheet: res.resolvedSuratJalanSheet || prev.suratJalanSheet,
+                  dealerSheet: res.resolvedDealerSheet || prev.dealerSheet,
                   lastSyncedAt: nowTime,
                 }
               : prev
           );
-        } else if (res.resolvedSuratJalanSheet) {
-          setSheetConnection((prev) =>
-            prev
-              ? {
-                  ...prev,
-                  suratJalanSheet: res.resolvedSuratJalanSheet || prev.suratJalanSheet,
-                }
-              : prev
-          );
+        } else {
+          unmatchedWarning = true;
+          if (res.resolvedSuratJalanSheet || res.resolvedDealerSheet) {
+            setSheetConnection((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    suratJalanSheet: res.resolvedSuratJalanSheet || prev.suratJalanSheet,
+                    dealerSheet: res.resolvedDealerSheet || prev.dealerSheet,
+                  }
+                : prev
+            );
+          }
         }
       } catch (err) {
         if (err instanceof GoogleAuthExpiredError) {
@@ -895,25 +1005,33 @@ export default function App() {
 
     setIsSubmittingCheckout(false);
     setIsCheckoutModalOpen(false);
-    showToast(
-      sheetUpdated
-        ? `✓ Check out berhasil (${departureDate} ${departureTime}) & tersinkron ke Google Sheet${addedColsNote}!`
-        : `✓ Check out gudang berhasil! Waktu berangkat tercatat (${departureDate} ${departureTime}).`
-    );
+    if (unmatchedWarning) {
+      showToast(
+        `⚠️ Check out dicatat lokal, tetapi baris trip tidak ditemukan pada tab "${sheetConnection?.jadwalSheet}".`
+      );
+    } else {
+      showToast(
+        sheetUpdated
+          ? `✓ Check out berhasil (${departureDate} ${departureTime}) & tersinkron ke Google Sheet${addedColsNote}${photoWarningNote}!`
+          : `✓ Check out gudang berhasil! Waktu berangkat tercatat (${departureDate} ${departureTime}).`
+      );
+    }
   };
 
-  const handleRequestResetSimulation = () => {
-    if (trip.stops.length === 0) return;
-    const dealerNames = trip.stops.map((s) => s.dealerName).join(', ');
+  const handleRequestResetSimulation = (tripId?: string) => {
+    const targetTrip = (tripId ? truckTrips.find((t) => t.id === tripId) : undefined) || trip;
+    if (targetTrip.stops.length === 0) return;
+    const dealerNames = targetTrip.stops.map((s) => s.dealerName).join(', ');
+    const tripLabel = targetTrip.tripCode ? ` · Trip ${targetTrip.tripCode}` : '';
     setResetSimConfirm({
-      tripSnapshot: trip,
+      tripSnapshot: targetTrip,
       payload: {
         title: 'Reset Status & Simulasi Ulang',
         description:
           sheetConnection && googleAccessToken
-            ? 'Mengembalikan status keberangkatan gudang dan seluruh dealer pada armada ini menjadi belum check out & belum serah terima (di aplikasi dan Google Sheet).'
-            : 'Mengembalikan status keberangkatan gudang dan seluruh dealer pada armada ini menjadi belum check out & belum serah terima di aplikasi.',
-        targetName: `${trip.driverName} (${trip.vehiclePlate})`,
+            ? 'Mengembalikan status keberangkatan gudang dan seluruh dealer pada trip ini menjadi belum check out & belum serah terima (di aplikasi dan Google Sheet).'
+            : 'Mengembalikan status keberangkatan gudang dan seluruh dealer pada trip ini menjadi belum check out & belum serah terima di aplikasi.',
+        targetName: `${targetTrip.driverName} (${targetTrip.vehiclePlate})${tripLabel}`,
         details: [
           `Dealer: ${dealerNames}`,
           'Mengosongkan status Check Out Gudang (Tgl/Waktu Berangkat & Lokasi)',
@@ -953,6 +1071,7 @@ export default function App() {
             ...s,
             status: 'pending',
             actionTime: '',
+            eta: '-',
             travelDurationFromDepo: '',
             confirmation: undefined,
             units: s.units.map((u) => ({ ...u, status: 'loaded' })),
@@ -969,7 +1088,8 @@ export default function App() {
           sheetConnection,
           targetTrip.vehiclePlate !== '-' ? targetTrip.vehiclePlate : undefined,
           targetTrip.driverName !== '-' ? targetTrip.driverName : undefined,
-          targetTrip.stops.map((s) => s.suratJalanNo)
+          targetTrip.stops.map((s) => s.suratJalanNo),
+          targetTrip.tripCode
         );
         if (res.resetRows > 0) {
           sheetSynced = true;
@@ -1040,7 +1160,7 @@ export default function App() {
   }
 
   return (
-    <div className="h-dvh overflow-hidden bg-gradient-to-b from-slate-100 via-slate-50 to-slate-100/90 flex flex-col text-slate-900">
+    <div className="h-dvh overflow-hidden bg-[#F4F5F7] flex flex-col text-slate-900">
       <HeaderNav
         currentTab={currentTab}
         onChangeTab={navigateToTab}
@@ -1064,18 +1184,30 @@ export default function App() {
         {currentTab === 'dashboard' && userRole !== 'public' && (
           <DashboardView
             trip={trip}
+            armadaTrips={armadaTrips}
             onSelectDealer={handleSelectDealer}
-            onOpenMap={() => navigateToTab('map')}
+            onOpenMap={(tripId) => {
+              if (tripId) handleSelectTrip(tripId);
+              navigateToTab('map');
+            }}
             onOpenDriverProfile={() => navigateToTab('profile')}
             onOpenSheetsSync={() => setIsSheetsModalOpen(true)}
-            onOpenWarehouseCheckout={() => setIsCheckoutModalOpen(true)}
-            onResetSimulation={handleRequestResetSimulation}
+            onOpenWarehouseCheckout={(tripId) => {
+              if (tripId) handleSelectTrip(tripId);
+              setIsCheckoutModalOpen(true);
+            }}
+            onResetSimulation={(tripId) => handleRequestResetSimulation(tripId)}
           />
         )}
 
         {currentTab === 'detail' && userRole !== 'public' && (
           <DealerDetailView
             dealer={currentSelectedDealer}
+            stopNumber={
+              currentSelectedDealer
+                ? trip.stops.findIndex((s) => s.id === currentSelectedDealer.id) + 1
+                : undefined
+            }
             isLastStop={isSelectedLastStop}
             originDepoName={trip.originDepo.name}
             originDepartureTime={trip.originDepo.departureTime}
@@ -1170,6 +1302,9 @@ export default function App() {
           setCloudPrimarySheet(saved);
           setSheetConnection((prev) => ({
             ...saved,
+            suratJalanSheet:
+              saved.suratJalanSheet || cfg.suratJalanSheet || prev?.suratJalanSheet,
+            dealerSheet: saved.dealerSheet || cfg.dealerSheet || prev?.dealerSheet,
             vehiclePlateFilter: prev?.vehiclePlateFilter,
             lastSyncedAt: prev?.lastSyncedAt,
           }));
@@ -1196,16 +1331,17 @@ export default function App() {
       <WarehouseCheckoutModal
         isOpen={isCheckoutModalOpen}
         trip={trip}
-        isSheetConnected={!!sheetConnection && !!googleAccessToken}
+        isSheetConnected={!!sheetConnection}
+        needsGoogleAuth={!!sheetConnection && !googleAccessToken}
         isSubmitting={isSubmittingCheckout}
         onClose={() => setIsCheckoutModalOpen(false)}
         onConfirmCheckout={handleConfirmWarehouseCheckout}
       />
 
       {toastMessage && (
-        <div className="fixed bottom-16 sm:bottom-18 right-4 z-[3000] bg-slate-900 text-white px-4 py-2.5 rounded-xl shadow-2xl border border-slate-700 flex items-center gap-3 text-xs animate-in slide-in-from-bottom duration-200">
-          <span className="w-2 h-2 rounded-full bg-emerald-400 inline-block animate-ping" />
-          <p className="font-semibold">{toastMessage}</p>
+        <div className="fixed bottom-20 sm:bottom-20 right-4 left-4 sm:left-auto sm:max-w-md z-[3000] bg-slate-900 text-white px-4 py-3 rounded-2xl shadow-xl border border-slate-700/80 flex items-center gap-2.5 text-xs sm:text-sm animate-in slide-in-from-bottom duration-200">
+          <span className="w-2.5 h-2.5 rounded-full bg-emerald-400 shrink-0" />
+          <p className="font-semibold leading-snug">{toastMessage}</p>
         </div>
       )}
 
