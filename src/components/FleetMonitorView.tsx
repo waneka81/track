@@ -296,17 +296,17 @@ export const FleetMonitorView: React.FC<FleetMonitorViewProps> = ({
                     )}
                   </div>
 
-                  <div className="grid grid-cols-2 gap-2 pt-0.5">
-                    <div className="glass-subsurface px-3 py-2 rounded-xl flex items-center justify-between gap-1">
-                      <span className="text-slate-500 text-xs font-medium">Muatan</span>
-                      <span className="font-mono font-extrabold text-slate-900 text-xs sm:text-sm tabular-nums">
+                  <div className="grid grid-cols-12 gap-2 pt-0.5">
+                    <div className="col-span-5 glass-subsurface px-2.5 sm:px-3 py-2 rounded-xl flex items-center justify-between gap-1 min-w-0">
+                      <span className="text-slate-500 text-xs font-medium shrink-0 whitespace-nowrap">Muatan</span>
+                      <span className="font-mono font-extrabold text-slate-900 text-xs sm:text-sm tabular-nums shrink-0 whitespace-nowrap">
                         {truck.currentLoad} Unit
                       </span>
                     </div>
 
-                    <div className="glass-subsurface px-3 py-2 rounded-xl flex items-center justify-between gap-1">
-                      <span className="text-slate-500 text-xs font-medium">Progres</span>
-                      <span className="font-mono font-extrabold text-emerald-700 text-xs sm:text-sm tabular-nums">
+                    <div className="col-span-7 glass-subsurface px-2.5 sm:px-3 py-2 rounded-xl flex items-center justify-between gap-1.5 min-w-0">
+                      <span className="text-slate-500 text-xs font-medium shrink-0 whitespace-nowrap">Progres</span>
+                      <span className="font-mono font-extrabold text-emerald-700 text-xs sm:text-sm tabular-nums shrink-0 whitespace-nowrap">
                         {truck.completedStops}/{truck.totalStops} Selesai
                       </span>
                     </div>

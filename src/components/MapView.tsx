@@ -655,16 +655,6 @@ export const MapView: React.FC<MapViewProps> = ({
             >
               <Layers className="w-4 h-4 text-slate-700" />
             </button>
-
-            <button
-              type="button"
-              onClick={handleRecenter}
-              className="flex items-center gap-1 min-h-[38px] px-2.5 py-1.5 bg-white/85 backdrop-blur-xl text-slate-800 hover:bg-white rounded-xl text-xs font-bold shadow-lg border border-white/85 cursor-pointer shrink-0"
-              title="Pusatkan Rute Keseluruhan"
-            >
-              <Navigation className="w-3.5 h-3.5 text-[#B91C24] shrink-0" />
-              <span className="hidden sm:inline">Rute</span>
-            </button>
           </div>
         </div>
       </div>
@@ -672,6 +662,19 @@ export const MapView: React.FC<MapViewProps> = ({
       {/* Main Leaflet Viewport */}
       <div className="relative flex-1 w-full h-full min-h-[280px] z-0">
         <div ref={mapContainerRef} className="w-full h-full" />
+
+        {/* Tombol Pusatkan Rute tepat di atas kontrol zoom Leaflet (hanya icon) */}
+        <div className="absolute bottom-[78px] left-[10px] z-[400] pointer-events-auto">
+          <button
+            type="button"
+            onClick={handleRecenter}
+            className="flex items-center justify-center w-[34px] h-[34px] bg-white/95 backdrop-blur-xl text-slate-800 hover:bg-white rounded-lg shadow-md border border-slate-300/80 hover:border-slate-400 transition-all cursor-pointer"
+            title="Pusatkan Rute"
+            aria-label="Pusatkan Rute"
+          >
+            <Navigation className="w-4 h-4 text-[#B91C24]" />
+          </button>
+        </div>
       </div>
 
       {/* Side Frosted Glass Timeline Panel */}
