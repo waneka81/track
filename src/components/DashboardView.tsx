@@ -19,6 +19,12 @@ interface DashboardViewProps {
   trip: DeliveryTrip;
   armadaTrips?: DeliveryTrip[];
   userRole?: 'driver' | 'admin' | 'public';
+  currentUser?: string;
+  googleUser?: {
+    displayName?: string | null;
+    email?: string | null;
+    photoURL?: string | null;
+  } | null;
   onSelectDealer: (dealer: DealerStop, tripId?: string) => void;
   onOpenMap?: (tripId?: string) => void;
   onOpenDriverProfile: () => void;
@@ -204,6 +210,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   trip,
   armadaTrips,
   userRole = 'driver',
+  currentUser,
+  googleUser,
   onSelectDealer,
   onOpenDriverProfile,
   onOpenSheetsSync,
@@ -239,15 +247,54 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const hasMultipleTrips = tripsToRender.length > 1;
 
   const formattedDate = formatTripDate(trip.date);
-  const driverInitials =
-    trip.driverName && trip.driverName !== 'Belum ada data driver' && trip.driverName !== '-'
-      ? trip.driverName
-          .split(' ')
-          .map((n) => n[0])
-          .join('')
-          .slice(0, 1)
-          .toUpperCase()
-      : 'D';
+
+  const driverDisplayName = (() => {
+    const rawTripDriver = trip.driverName?.trim();
+    if (
+      rawTripDriver &&
+      rawTripDriver !== '-' &&
+      rawTripDriver.toLowerCase() !== 'belum ada data driver'
+    ) {
+      return rawTripDriver;
+    }
+
+    const rawCurrentUser = currentUser?.trim();
+    if (
+      rawCurrentUser &&
+      rawCurrentUser !== '-' &&
+      rawCurrentUser.toLowerCase() !== 'pengguna' &&
+      rawCurrentUser.toLowerCase() !== 'pengguna google' &&
+      rawCurrentUser.toLowerCase() !== 'belum ada data driver'
+    ) {
+      return rawCurrentUser;
+    }
+
+    const googleName = googleUser?.displayName?.trim();
+    if (googleName) {
+      return googleName;
+    }
+
+    if (googleUser?.email) {
+      const emailPrefix = googleUser.email.split('@')[0]?.trim();
+      if (emailPrefix) {
+        return emailPrefix;
+      }
+    }
+
+    return 'Driver';
+  })();
+
+  const driverInitials = driverDisplayName
+    ? driverDisplayName
+        .split(' ')
+        .filter(Boolean)
+        .map((n) => n[0])
+        .join('')
+        .slice(0, 1)
+        .toUpperCase()
+    : 'D';
+
+  const driverPhoto = trip.driverPhotoUrl || googleUser?.photoURL || null;
 
   const nextGuidedAction = (() => {
     const hasAnyLoadedStops = tripsToRender.some((t) => t.stops.length > 0);
@@ -853,10 +900,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               className="w-10 h-10 sm:w-11 sm:h-11 rounded-full overflow-hidden shrink-0 cursor-pointer hover:opacity-90 transition-opacity bg-slate-800 text-white font-display font-bold text-base flex items-center justify-center border-2 border-white shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#B91C24]"
               title="Lihat Profil Pengemudi"
             >
-              {trip.driverPhotoUrl ? (
+              {driverPhoto ? (
                 <img
-                  src={trip.driverPhotoUrl}
-                  alt={trip.driverName}
+                  src={driverPhoto}
+                  alt={driverDisplayName}
                   referrerPolicy="no-referrer"
                   className="w-full h-full rounded-full object-cover block"
                 />
@@ -874,7 +921,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   className="not-italic font-bold text-slate-900 hover:text-[#B91C24] transition-colors cursor-pointer inline p-0 m-0 bg-transparent text-left"
                   title="Lihat Profil Pengemudi"
                 >
-                  {trip.driverName}
+                  {driverDisplayName}
                 </button>
               </h1>
               <div className="flex items-center gap-1.5 min-w-0 flex-nowrap overflow-hidden text-[11px] sm:text-xs text-slate-600">

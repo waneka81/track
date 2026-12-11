@@ -23,6 +23,7 @@ import { formatCleanWarehouseName } from '../data/warehouses';
 interface WarehouseCheckoutModalProps {
   isOpen: boolean;
   trip: DeliveryTrip;
+  currentUser?: string;
   isSheetConnected: boolean;
   needsGoogleAuth?: boolean;
   isSubmitting?: boolean;
@@ -64,6 +65,7 @@ function formatIndoDate(date: Date): string {
 export const WarehouseCheckoutModal: React.FC<WarehouseCheckoutModalProps> = ({
   isOpen,
   trip,
+  currentUser,
   isSubmitting = false,
   onClose,
   onConfirmCheckout,
@@ -263,7 +265,9 @@ export const WarehouseCheckoutModal: React.FC<WarehouseCheckoutModalProps> = ({
                 Nama Driver
               </span>
               <span className="font-extrabold text-slate-900 text-right truncate">
-                {trip.driverName}
+                {trip.driverName && trip.driverName !== '-' && trip.driverName !== 'Belum ada data driver'
+                  ? trip.driverName
+                  : (currentUser && currentUser !== 'Pengguna' && currentUser !== 'Pengguna Google' ? currentUser : 'Driver')}
               </span>
             </div>
 

@@ -3022,8 +3022,13 @@ export function parseSheetsToTrips(
       ...base,
       id: tripId,
       tripCode: meta.tripCode || '-',
-      date: meta.date || '',
-      driverName: meta.driverName || mappedDriver?.driverName || '-',
+      driverName:
+        meta.driverName ||
+        mappedDriver?.driverName ||
+        (options?.driverMapping?.driverName && options.driverMapping.driverName !== '-'
+          ? options.driverMapping.driverName
+          : undefined) ||
+        '-',
       driverPhone:
         (meta.driverPhone && meta.driverPhone !== '-' ? meta.driverPhone : undefined) ||
         mappedDriver?.driverPhone ||

@@ -96,6 +96,9 @@ export default function App() {
     return saved ? JSON.parse(saved).currentUser : 'Pengguna';
   });
 
+  const [googleUser, setGoogleUser] = useState<User | null>(null);
+  const [googleAccessToken, setGoogleAccessToken] = useState<string | null>(null);
+
   // Trip Data State per Truk / No_Pol (hanya diisi dari integrasi Google Sheet)
   const [truckTrips, setTruckTrips] = useState<DeliveryTrip[]>(() => {
     try {
@@ -144,8 +147,49 @@ export default function App() {
     const defaultWh = WAREHOUSE_LIST.find((w) => w.id === 'karawang') || WAREHOUSE_LIST[0];
     return createEmptyTripForWarehouse(defaultWh);
   }, []);
-  const trip =
+  const rawTrip =
     truckTrips.find((t) => t.id === activeTripId) || truckTrips[0] || emptyFallbackTrip;
+
+  const effectiveDriverName = useMemo(() => {
+    const raw = rawTrip.driverName?.trim();
+    if (raw && raw !== '-' && raw.toLowerCase() !== 'belum ada data driver') {
+      return raw;
+    }
+    const cur = currentUser?.trim();
+    if (
+      cur &&
+      cur !== '-' &&
+      cur.toLowerCase() !== 'pengguna' &&
+      cur.toLowerCase() !== 'pengguna google' &&
+      cur.toLowerCase() !== 'belum ada data driver'
+    ) {
+      return cur;
+    }
+    if (googleUser?.displayName?.trim()) {
+      return googleUser.displayName.trim();
+    }
+    if (googleUser?.email) {
+      const emailPrefix = googleUser.email.split('@')[0]?.trim();
+      if (emailPrefix) return emailPrefix;
+    }
+    return '';
+  }, [rawTrip.driverName, currentUser, googleUser]);
+
+  const trip = useMemo<DeliveryTrip>(() => {
+    if (
+      (!rawTrip.driverName ||
+        rawTrip.driverName === '-' ||
+        rawTrip.driverName.toLowerCase() === 'belum ada data driver') &&
+      effectiveDriverName
+    ) {
+      return {
+        ...rawTrip,
+        driverName: effectiveDriverName,
+        driverPhotoUrl: rawTrip.driverPhotoUrl || googleUser?.photoURL || '',
+      };
+    }
+    return rawTrip;
+  }, [rawTrip, effectiveDriverName, googleUser?.photoURL]);
 
   const armadaTrips = useMemo<DeliveryTrip[]>(() => {
     const populated = truckTrips.filter((t) => t.stops.length > 0);
@@ -225,8 +269,6 @@ export default function App() {
   );
 
   // Google Workspace Auth & Centralized Firestore Config
-  const [googleUser, setGoogleUser] = useState<User | null>(null);
-  const [googleAccessToken, setGoogleAccessToken] = useState<string | null>(null);
   const [isFirestoreAdmin, setIsFirestoreAdmin] = useState(false);
   const [cloudPrimarySheet, setCloudPrimarySheet] = useState<SheetConnectionConfig | null>(null);
   const [isSheetsModalOpen, setIsSheetsModalOpen] = useState(false);
@@ -1410,6 +1452,8 @@ export default function App() {
             trip={trip}
             armadaTrips={armadaTrips}
             userRole={userRole}
+            currentUser={currentUser}
+            googleUser={googleUser}
             onSelectDealer={handleSelectDealer}
             onOpenMap={(tripId) => {
               if (tripId) handleSelectTrip(tripId);
@@ -1475,6 +1519,7 @@ export default function App() {
           <DriverProfileView
             activeTrip={trip}
             allTrips={truckTrips}
+            currentUser={currentUser}
             googleUser={googleUser}
             onBack={() => navigateToTab('dashboard')}
             onOpenSheetsSync={() => setIsSheetsModalOpen(true)}
@@ -1583,6 +1628,7 @@ export default function App() {
       <WarehouseCheckoutModal
         isOpen={isCheckoutModalOpen}
         trip={trip}
+        currentUser={currentUser}
         isSheetConnected={!!sheetConnection}
         needsGoogleAuth={!!sheetConnection && !googleAccessToken}
         isSubmitting={isSubmittingCheckout}

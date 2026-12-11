@@ -7,6 +7,7 @@ import { formatDateDDMMMYY } from '../utils/formatDuration';
 interface DriverProfileViewProps {
   activeTrip: DeliveryTrip;
   allTrips: DeliveryTrip[];
+  currentUser?: string;
   googleUser: User | null;
   onBack: () => void;
   onOpenSheetsSync: () => void;
@@ -50,6 +51,7 @@ function getTripDeliveryStatus(trip: DeliveryTrip): {
 export const DriverProfileView: React.FC<DriverProfileViewProps> = ({
   activeTrip,
   allTrips: rawTrips,
+  currentUser,
   googleUser,
   onBack,
   onOpenSheetsSync,
@@ -93,7 +95,9 @@ export const DriverProfileView: React.FC<DriverProfileViewProps> = ({
     activeTrip.driverName !== 'Belum ada data driver' &&
     activeTrip.driverName !== '-'
       ? activeTrip.driverName
-      : googleUser?.displayName) || 'Belum ada data driver';
+      : googleUser?.displayName ||
+        (currentUser && currentUser !== 'Pengguna' && currentUser !== 'Pengguna Google' ? currentUser : '')) ||
+    'Belum ada data driver';
 
   const initials = displayName
     .split(' ')
