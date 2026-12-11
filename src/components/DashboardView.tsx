@@ -470,12 +470,12 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     const formattedDepDate =
       targetTrip.originDepo.departureDate && targetTrip.originDepo.departureDate !== '-'
         ? formatDateDDMMMYY(targetTrip.originDepo.departureDate)
-        : '';
+        : '-';
 
-    const departureInfoText =
-      formattedDepDate && metrics.isDeparted
-        ? `${formattedDepDate} · ${targetTrip.originDepo.departureTime}`
-        : targetTrip.originDepo.departureTime || '-';
+    const formattedDepTime =
+      targetTrip.originDepo.departureTime && targetTrip.originDepo.departureTime !== '-'
+        ? targetTrip.originDepo.departureTime
+        : '-';
 
     return (
       <div className={`rounded-2xl border p-3.5 space-y-2.5 ${tripTheme.warehouseCard}`}>
@@ -514,17 +514,34 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         <div
           className={`pt-2.5 border-t flex items-center justify-between gap-1.5 sm:gap-2 text-[11px] sm:text-xs text-slate-700 ${tripTheme.warehouseDivider}`}
         >
-          <div className="inline-flex items-center gap-1 min-w-0 flex-1 overflow-hidden">
-            <Calendar className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-slate-500 shrink-0" />
-            <span className="text-slate-600 font-medium shrink-0">Departed:</span>
-            <span
-              className={`font-bold tabular-nums truncate min-w-0 ${
-                metrics.isDeparted ? 'text-slate-900' : 'text-slate-700'
-              }`}
-              title={departureInfoText}
-            >
-              {departureInfoText}
+          <div className="flex items-start gap-1.5 min-w-0 flex-1 overflow-hidden">
+            <span className="text-slate-600 font-medium leading-[14px] shrink-0">
+              Departed:
             </span>
+            <div className="flex flex-col min-w-0">
+              <div className="inline-flex items-center gap-1 min-w-0 leading-[14px]">
+                <Calendar className="w-3 h-3 text-slate-500 shrink-0" />
+                <span
+                  className={`text-[11px] font-bold tabular-nums truncate ${
+                    metrics.isDeparted ? 'text-slate-900' : 'text-slate-700'
+                  }`}
+                  title={formattedDepDate}
+                >
+                  {formattedDepDate}
+                </span>
+              </div>
+              <div className="inline-flex items-center gap-1 min-w-0 leading-[14px]">
+                <Clock className="w-3 h-3 text-slate-500 shrink-0" />
+                <span
+                  className={`text-[11px] font-bold tabular-nums truncate ${
+                    metrics.isDeparted ? 'text-slate-900' : 'text-slate-600'
+                  }`}
+                  title={formattedDepTime}
+                >
+                  {formattedDepTime}
+                </span>
+              </div>
+            </div>
           </div>
 
           {metrics.hasStops && (

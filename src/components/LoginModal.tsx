@@ -4,7 +4,6 @@ import { Truck, Lock, User, ArrowRight, Eye, EyeOff, Building2, Search } from 'l
 import { playNotificationChime } from '../utils/audio';
 import { GoogleSignInButton } from './GoogleSignInButton';
 import { PWAInstallButton } from './PWAInstallButton';
-import { FullscreenButton } from './FullscreenButton';
 
 interface LoginModalProps {
   onLogin: (role: UserRole, username: string) => void;
@@ -209,10 +208,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({ onLogin, onGoogleLogin }
             </button>
           </form>
 
-          <div className="space-y-2">
-            <FullscreenButton variant="card" />
-            <PWAInstallButton variant="card" />
-          </div>
+          <PWAInstallButton variant="card" />
         </div>
       </div>
     </div>
