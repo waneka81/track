@@ -117,6 +117,24 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidLiveFleetLocation(data) {
+      return data.keys().hasAll(['plate', 'lat', 'lng']) &&
+        data.keys().hasOnly(['plate', 'tripId', 'lat', 'lng', 'driverName', 'status', 'updatedAt']) &&
+        data.plate is string &&
+        data.plate.size() >= 1 &&
+        data.plate.size() <= 30 &&
+        (!('tripId' in data) || (data.tripId is string && data.tripId.size() <= 128)) &&
+        data.lat is number &&
+        data.lat >= -90.0 &&
+        data.lat <= 90.0 &&
+        data.lng is number &&
+        data.lng >= -180.0 &&
+        data.lng <= 180.0 &&
+        (!('driverName' in data) || (data.driverName is string && data.driverName.size() <= 100)) &&
+        (!('status' in data) || (data.status is string && data.status.size() <= 50)) &&
+        (!('updatedAt' in data) || data.updatedAt is timestamp);
+    }
+
     // Centralized Google Sheet pointer (readable by all verified signed-in users, writable only by Admin)
     match /appSettings/{settingId} {
       allow get: if isVerifiedUser() && isValidId(settingId) && settingId == 'primarySheet';
@@ -183,6 +201,14 @@ service cloud.firestore {
       allow delete: if isVerifiedUser() &&
         isValidId(adminUid) &&
         isBootstrappedAdmin();
+    }
+
+    // Real-time Fleet Location Tracking for OpenStreetMap
+    match /liveFleetLocations/{plateId} {
+      allow get, list: if true;
+      allow create, update: if isValidId(plateId) &&
+        isValidLiveFleetLocation(incoming());
+      allow delete: if isAdmin();
     }
   }
 }

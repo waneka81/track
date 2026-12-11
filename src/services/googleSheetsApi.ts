@@ -2364,8 +2364,14 @@ export function parseSheetsToTrips(
       const engineVal = uEngine !== -1 ? (row[uEngine] || '').trim() : '';
       const frameVal = uFrame !== -1 ? (row[uFrame] || '').trim() : '';
 
-      const hasUnitInfo = Boolean(engineVal || frameVal || codeVal || descVal);
-      if (!rawSJ && !hasUnitInfo) {
+      const isDateStr = (val: string) => /^\d{4}-\d{2}-\d{2}$/.test(val);
+      const hasRealInfo = Boolean(
+        (engineVal && engineVal !== '-' && !isDateStr(engineVal)) ||
+        (frameVal && frameVal !== '-' && !isDateStr(frameVal)) ||
+        (codeVal && codeVal !== '-' && !isDateStr(codeVal)) ||
+        (descVal && descVal !== '-' && !isDateStr(descVal))
+      );
+      if (!rawSJ && !hasRealInfo) {
         lastSeenSJ = '';
         return;
       }
@@ -2373,7 +2379,7 @@ export function parseSheetsToTrips(
       const sj = rawSJ || lastSeenSJ;
       if (!sj) return;
       lastSeenSJ = sj;
-      if (!hasUnitInfo) return;
+      if (!hasRealInfo) return;
 
       const statusRaw = uStatus !== -1 ? (row[uStatus] || '').toLowerCase() : '';
       const unitStatus: MotorcycleUnit['status'] =
@@ -2711,6 +2717,17 @@ export function parseSheetsToTrips(
         : sjMeta?.qtyUnit !== undefined
         ? sjMeta.qtyUnit
         : units.length;
+
+    units = units.filter((u) => {
+      const isDate = (val: string) => /^\d{4}-\d{2}-\d{2}$/.test(val);
+      if (isDate(u.engineNumber) || isDate(u.frameNumber)) return false;
+      if (u.engineNumber === '-' && u.frameNumber === '-' && (u.motorCode === '-' || !u.motorCode)) return false;
+      return true;
+    });
+
+    if (qtyUnit > 0 && units.length > qtyUnit) {
+      units = units.slice(0, qtyUnit);
+    }
 
     const dealerCodeVal =
       (idxDealerCode !== -1 ? row[idxDealerCode]?.trim() : '') || '';

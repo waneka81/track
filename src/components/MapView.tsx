@@ -1,10 +1,15 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState, useCallback } from 'react';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import { DeliveryTrip, DealerStop } from '../types/logistics';
-import { Navigation, ArrowLeft, Eye, Truck, Layers } from 'lucide-react';
+import { Navigation, ArrowLeft, Eye, Truck, Layers, Crosshair } from 'lucide-react';
 import { computeDurationFromDepo } from '../utils/formatDuration';
 import { extractCityFromAddress } from '../data/warehouses';
+import {
+  subscribeLiveFleetLocations,
+  getCachedLiveFleetLocations,
+  publishLiveTruckLocation,
+} from '../services/liveFleetService';
 
 interface MapViewProps {
   trip: DeliveryTrip;
@@ -27,6 +32,20 @@ function escapeHtml(value: string | number | undefined | null): string {
 function computeTruckTransform(from: [number, number], to: [number, number]): string {
   const dLng = to[1] - from[1];
   return dLng < 0 ? 'scaleX(-1)' : 'scaleX(1)';
+}
+
+function computeDistanceMeters(lat1: number, lon1: number, lat2: number, lon2: number): number {
+  const R = 6371e3; // Earth radius in meters
+  const phi1 = (lat1 * Math.PI) / 180;
+  const phi2 = (lat2 * Math.PI) / 180;
+  const deltaPhi = ((lat2 - lat1) * Math.PI) / 180;
+  const deltaLambda = ((lon2 - lon1) * Math.PI) / 180;
+
+  const a =
+    Math.sin(deltaPhi / 2) * Math.sin(deltaPhi / 2) +
+    Math.cos(phi1) * Math.cos(phi2) * Math.sin(deltaLambda / 2) * Math.sin(deltaLambda / 2);
+  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+  return R * c;
 }
 
 function buildFlatTruckIcon(plate: string, from: [number, number], to: [number, number]): L.DivIcon {
@@ -66,7 +85,17 @@ export const MapView: React.FC<MapViewProps> = ({
   const markersLayerRef = useRef<L.LayerGroup | null>(null);
   const stopMarkersMapRef = useRef<Record<string, L.Marker>>({});
   const routeBoundsRef = useRef<L.LatLngBounds | null>(null);
-
+  const truckMarkerRef = useRef<L.Marker | null>(null);
+  const [isGpsActive, setIsGpsActive] = useState<boolean>(false);
+  const [isLiveGpsTrackingEnabled, setIsLiveGpsTrackingEnabled] = useState<boolean>(() => {
+    try {
+      const saved = localStorage.getItem('mototrack_live_gps_enabled');
+      return saved !== null ? JSON.parse(saved) : true;
+    } catch {
+      return true;
+    }
+  });
+  const lastPublishedPosRef = useRef<{ lat: number; lng: number; time: number } | null>(null);
   const [selectedStop, setSelectedStop] = useState<DealerStop | null>(null);
   const [tileMode, setTileMode] = useState<TileMode>('osm');
 
@@ -76,6 +105,126 @@ export const MapView: React.FC<MapViewProps> = ({
       trip.stops[0],
     [trip.stops]
   );
+
+  // Determine current actual truck coordinates with priority:
+  // 1. Cached live position from Firestore/watchPosition
+  // 2. Checkout GPS location if departed
+  // 3. Last completed stop GPS location
+  // 4. Origin warehouse location
+  const getResolvedTruckPos = useCallback((): [number, number] => {
+    const norm = trip.vehiclePlate.replace(/[^a-zA-Z0-9_-]/g, '_').toUpperCase();
+    const cached = getCachedLiveFleetLocations();
+    const live = cached[norm] || cached[trip.vehiclePlate];
+    if (live && typeof live.lat === 'number' && typeof live.lng === 'number' && live.lat !== 0) {
+      return [live.lat, live.lng];
+    }
+    if (
+      trip.originDepo.checkoutLocation?.latitude &&
+      trip.originDepo.checkoutLocation?.longitude &&
+      trip.originDepo.checkoutLocation.latitude !== 0
+    ) {
+      return [
+        trip.originDepo.checkoutLocation.latitude,
+        trip.originDepo.checkoutLocation.longitude,
+      ];
+    }
+    const completedStops = trip.stops.filter((s) => s.status === 'completed');
+    if (completedStops.length > 0) {
+      const lastCompleted = completedStops[completedStops.length - 1];
+      if (
+        lastCompleted.confirmation?.gpsTag?.latitude &&
+        lastCompleted.confirmation?.gpsTag?.longitude &&
+        lastCompleted.confirmation.gpsTag.latitude !== 0
+      ) {
+        return [
+          lastCompleted.confirmation.gpsTag.latitude,
+          lastCompleted.confirmation.gpsTag.longitude,
+        ];
+      }
+      return lastCompleted.coordinates;
+    }
+    return trip.originDepo.coordinates;
+  }, [
+    trip.vehiclePlate,
+    trip.originDepo.checkoutLocation,
+    trip.originDepo.coordinates,
+    trip.stops,
+  ]);
+
+  const currentTruckPosRef = useRef<[number, number]>(getResolvedTruckPos());
+
+  // Subscribe to real-time fleet locations from Firestore
+  useEffect(() => {
+    const unsub = subscribeLiveFleetLocations((locations) => {
+      const norm = trip.vehiclePlate.replace(/[^a-zA-Z0-9_-]/g, '_').toUpperCase();
+      const liveData = locations[norm] || locations[trip.vehiclePlate];
+      if (liveData && typeof liveData.lat === 'number' && typeof liveData.lng === 'number') {
+        currentTruckPosRef.current = [liveData.lat, liveData.lng];
+        if (truckMarkerRef.current) {
+          truckMarkerRef.current.setLatLng([liveData.lat, liveData.lng]);
+        }
+      }
+    });
+    return () => {
+      unsub();
+    };
+  }, [trip.vehiclePlate]);
+
+  // Live device GPS watch for drivers (with smart battery & quota throttling)
+  useEffect(() => {
+    if (isPublicMode || !isLiveGpsTrackingEnabled || !('geolocation' in navigator)) {
+      setIsGpsActive(false);
+      return;
+    }
+
+    const watchId = navigator.geolocation.watchPosition(
+      (pos) => {
+        const lat = Number(pos.coords.latitude.toFixed(6));
+        const lng = Number(pos.coords.longitude.toFixed(6));
+        if (lat === 0 && lng === 0) return;
+
+        currentTruckPosRef.current = [lat, lng];
+        setIsGpsActive(true);
+
+        if (truckMarkerRef.current) {
+          truckMarkerRef.current.setLatLng([lat, lng]);
+        }
+
+        const now = Date.now();
+        const last = lastPublishedPosRef.current;
+        const dist = last ? computeDistanceMeters(last.lat, last.lng, lat, lng) : Infinity;
+        const elapsed = last ? (now - last.time) / 1000 : Infinity;
+
+        // Battery Saver: Only push to Firestore if moved by >= 30m or every 45s
+        if (!last || dist >= 30 || elapsed >= 45) {
+          lastPublishedPosRef.current = { lat, lng, time: now };
+          publishLiveTruckLocation(
+            trip.vehiclePlate,
+            trip.id,
+            [lat, lng],
+            trip.overallStatus,
+            trip.driverName
+          );
+        }
+      },
+      (err) => {
+        console.warn('Live geolocation watch notice:', err.message);
+        setIsGpsActive(false);
+      },
+      { enableHighAccuracy: true, timeout: 20000, maximumAge: 10000 }
+    );
+
+    return () => {
+      navigator.geolocation.clearWatch(watchId);
+    };
+  }, [
+    isPublicMode,
+    isLiveGpsTrackingEnabled,
+    trip.id,
+    trip.overallStatus,
+    trip.driverName,
+    trip.vehiclePlate,
+  ]);
 
   useEffect(() => {
     const container = mapContainerRef.current;
@@ -279,38 +428,42 @@ export const MapView: React.FC<MapViewProps> = ({
       stopMarkersMapRef.current[stop.id] = stopMarker;
     });
 
-    const initialTruckPos: [number, number] = activeStop
-      ? [
-          Number(((trip.originDepo.coordinates[0] + activeStop.coordinates[0]) / 2).toFixed(5)),
-          Number(((trip.originDepo.coordinates[1] + activeStop.coordinates[1]) / 2).toFixed(5)),
-        ]
-      : trip.originDepo.coordinates;
+    const currentActualPos = getResolvedTruckPos();
+    currentTruckPosRef.current = currentActualPos;
 
     let truckMarker: L.Marker | null = null;
-    if (trip.stops.length > 0) {
-      const targetCoords = activeStop?.coordinates || trip.stops[0].coordinates;
+    if (trip.stops.length > 0 || trip.originDepo.status === 'departed') {
+      const targetCoords = activeStop?.coordinates || trip.stops[0]?.coordinates || currentActualPos;
       const truckIcon = buildFlatTruckIcon(
         trip.vehiclePlate,
-        trip.originDepo.coordinates,
+        currentActualPos,
         targetCoords
       );
 
-      truckMarker = L.marker(initialTruckPos, {
+      truckMarker = L.marker(currentActualPos, {
         icon: truckIcon,
         zIndexOffset: 300,
       }).bindPopup(`
-        <div class="text-xs leading-snug space-y-1.5 text-slate-900 min-w-[180px]">
-          <p class="font-bold text-[#B91C24]">Armada Pengiriman</p>
-          <p class="font-semibold text-slate-900">
+        <div class="text-xs leading-snug space-y-1.5 text-slate-900 min-w-[190px]">
+          <div class="flex items-center justify-between gap-2 pb-1 border-b border-slate-200">
+            <p class="font-bold text-[#B91C24]">Armada Pengiriman</p>
+            <span class="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded">
+              <span class="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
+              Real-Time
+            </span>
+          </div>
+          <p class="font-semibold text-slate-900 font-mono">
             ${escapeHtml(trip.vehiclePlate)} · ${escapeHtml(trip.driverName)}
           </p>
-          <div class="bg-red-50 text-slate-700 p-1.5 rounded text-[11px] space-y-0.5">
+          <div class="bg-slate-50 border border-slate-200 text-slate-700 p-2 rounded-lg text-[11px] space-y-1">
+            <div>Koordinat: <strong class="font-mono text-slate-900">${currentActualPos[0].toFixed(5)}, ${currentActualPos[1].toFixed(5)}</strong></div>
             <div>Asal: <strong>${escapeHtml(trip.originDepo.name)}</strong></div>
             <div>Tujuan Berikutnya: <strong>${escapeHtml(activeStop?.dealerName || 'Dealer')}</strong></div>
           </div>
         </div>
       `);
       truckMarker.addTo(markersGroup);
+      truckMarkerRef.current = truckMarker;
     }
 
     const rawWaypoints: [number, number][] = [
@@ -325,11 +478,14 @@ export const MapView: React.FC<MapViewProps> = ({
 
     if (dedupedWaypoints.length < 2) {
       routeBoundsRef.current = null;
-      map.setView(trip.originDepo.coordinates, 11);
-      return () => abortController.abort();
+      map.setView(currentActualPos, 13);
+      return () => {
+        truckMarkerRef.current = null;
+        abortController.abort();
+      };
     }
 
-    const fallbackBounds = L.latLngBounds(dedupedWaypoints);
+    const fallbackBounds = L.latLngBounds(dedupedWaypoints).extend(currentActualPos);
     routeBoundsRef.current = fallbackBounds;
     map.fitBounds(fallbackBounds, { padding: [48, 48] });
 
@@ -367,32 +523,7 @@ export const MapView: React.FC<MapViewProps> = ({
           opacity: 0.95,
         }).addTo(routeGroup);
 
-        if (truckMarker) {
-          let bestIdx = Math.floor(latLngs.length / 2);
-          let bestDist = Infinity;
-          for (let i = 0; i < latLngs.length; i++) {
-            const pt = latLngs[i];
-            const d =
-              Math.pow(pt[0] - initialTruckPos[0], 2) +
-              Math.pow(pt[1] - initialTruckPos[1], 2);
-            if (d < bestDist) {
-              bestDist = d;
-              bestIdx = i;
-            }
-          }
-          const bestPt = latLngs[bestIdx];
-          const dealerTarget = activeStop?.coordinates || trip.stops[0]?.coordinates || bestPt;
-          truckMarker.setLatLng(bestPt);
-          truckMarker.setIcon(
-            buildFlatTruckIcon(
-              trip.vehiclePlate,
-              trip.originDepo.coordinates,
-              dealerTarget
-            )
-          );
-        }
-
-        const roadBounds = mainPolyline.getBounds();
+        const roadBounds = mainPolyline.getBounds().extend(currentActualPos);
         routeBoundsRef.current = roadBounds;
         map.fitBounds(roadBounds, { padding: [48, 48] });
       })
@@ -401,9 +532,10 @@ export const MapView: React.FC<MapViewProps> = ({
       });
 
     return () => {
+      truckMarkerRef.current = null;
       abortController.abort();
     };
-  }, [trip, activeStop]);
+  }, [trip, activeStop, getResolvedTruckPos]);
 
   const focusStop = (stop: DealerStop) => {
     setSelectedStop(stop);
@@ -417,56 +549,123 @@ export const MapView: React.FC<MapViewProps> = ({
     }
   };
 
+  const handleFocusTruck = () => {
+    const map = mapInstanceRef.current;
+    if (!map) return;
+    const pos = currentTruckPosRef.current || getResolvedTruckPos();
+    map.setView(pos, 15, { animate: true });
+    if (truckMarkerRef.current) {
+      truckMarkerRef.current.openPopup();
+    }
+  };
+
   const handleRecenter = () => {
     const map = mapInstanceRef.current;
     if (!map) return;
     if (routeBoundsRef.current) {
       map.fitBounds(routeBoundsRef.current, { padding: [48, 48] });
     } else {
-      map.setView(trip.originDepo.coordinates, 11);
+      map.setView(currentTruckPosRef.current || trip.originDepo.coordinates, 12);
     }
   };
 
   return (
     <div className="relative w-full max-w-6xl mx-auto flex-1 min-h-0 h-full flex flex-col md:flex-row overflow-hidden bg-slate-900">
       {/* Top Floating Frosted Glass Control Bar */}
-      <div className="absolute top-3.5 left-3.5 right-3.5 md:right-[25rem] z-[500] flex flex-wrap items-center justify-between gap-2 pointer-events-none">
-        <div className="flex items-center gap-2 pointer-events-auto">
-          <button
-            onClick={onBack}
-            className="flex items-center gap-2 min-h-[40px] px-3.5 py-2 bg-white/82 backdrop-blur-xl shadow-lg rounded-xl text-xs font-bold text-slate-800 hover:bg-white transition-colors cursor-pointer border border-white/85"
-          >
-            <ArrowLeft className="w-4 h-4 text-[#B91C24]" />
-            <span>{isPublicMode ? 'Kembali ke Lacak' : 'Kembali'}</span>
-          </button>
+      <div className="absolute top-3 left-3 right-3 md:right-[25rem] z-[500] pointer-events-none">
+        <div className="flex items-center justify-between gap-1.5 overflow-x-auto scrollbar-none flex-nowrap py-0.5">
+          {/* Sisi Kiri: Kembali & Nopol Truk */}
+          <div className="flex items-center gap-1.5 pointer-events-auto shrink-0">
+            <button
+              type="button"
+              onClick={onBack}
+              className="flex items-center gap-1 min-h-[38px] px-2.5 py-1.5 bg-white/85 backdrop-blur-xl shadow-lg rounded-xl text-xs font-bold text-slate-800 hover:bg-white transition-colors cursor-pointer border border-white/85 shrink-0"
+              title="Kembali"
+            >
+              <ArrowLeft className="w-4 h-4 text-[#B91C24] shrink-0" />
+              <span className="hidden xs:inline">{isPublicMode ? 'Lacak' : 'Kembali'}</span>
+            </button>
 
-          <div className="hidden sm:flex items-center gap-2 px-3.5 py-2 bg-slate-900/82 backdrop-blur-xl text-white rounded-xl text-xs font-semibold shadow-lg border border-white/20">
-            <Truck className="w-3.5 h-3.5 text-rose-400" />
-            <span className="font-mono font-bold text-white">{trip.vehiclePlate}</span>
-            <span className="text-white/40">·</span>
-            <span>{trip.driverName}</span>
+            <div className="flex items-center gap-1.5 min-h-[38px] px-2.5 py-1.5 bg-slate-900/88 backdrop-blur-xl text-white rounded-xl text-xs font-semibold shadow-lg border border-white/20 shrink-0">
+              <Truck className="w-3.5 h-3.5 text-rose-400 shrink-0" />
+              <span className="font-mono font-bold text-white tracking-wide">{trip.vehiclePlate}</span>
+              <span className="text-white/40 hidden md:inline">·</span>
+              <span className="hidden md:inline truncate max-w-[90px]">{trip.driverName}</span>
+            </div>
           </div>
-        </div>
 
-        <div className="flex items-center gap-1.5 pointer-events-auto">
-          <button
-            type="button"
-            onClick={() => setTileMode((prev) => (prev === 'osm' ? 'satellite' : 'osm'))}
-            className="flex items-center gap-1.5 min-h-[40px] px-3 py-2 bg-white/82 backdrop-blur-xl text-slate-800 hover:bg-white rounded-xl text-xs font-bold shadow-lg border border-white/85 cursor-pointer"
-            title="Ganti Tampilan Peta"
-          >
-            <Layers className="w-3.5 h-3.5 text-slate-700" />
-            <span>{tileMode === 'osm' ? 'Satelit' : 'Peta'}</span>
-          </button>
+          {/* Sisi Kanan: Tombol-tombol Aksi Peta Tetap Sebaris */}
+          <div className="flex items-center gap-1.5 pointer-events-auto shrink-0">
+            {!isPublicMode && (
+              <button
+                type="button"
+                onClick={() => {
+                  setIsLiveGpsTrackingEnabled((prev) => {
+                    const next = !prev;
+                    try {
+                      localStorage.setItem('mototrack_live_gps_enabled', JSON.stringify(next));
+                    } catch {}
+                    return next;
+                  });
+                }}
+                className={`flex items-center gap-1.5 min-h-[38px] px-2.5 py-1.5 rounded-xl text-xs font-bold shadow-lg border transition-colors cursor-pointer shrink-0 ${
+                  isLiveGpsTrackingEnabled && isGpsActive
+                    ? 'bg-emerald-50 text-emerald-900 border-emerald-300'
+                    : isLiveGpsTrackingEnabled
+                    ? 'bg-amber-50 text-amber-900 border-amber-300'
+                    : 'bg-white/90 text-slate-700 border-slate-300/80 hover:bg-white'
+                }`}
+                title={
+                  isLiveGpsTrackingEnabled
+                    ? 'Pelacakan Live aktif (ketuk untuk Mode Hemat)'
+                    : 'Mode Hemat aktif (ketuk untuk menyalakan Live)'
+                }
+              >
+                <span
+                  className={`w-2 h-2 rounded-full shrink-0 ${
+                    isLiveGpsTrackingEnabled && isGpsActive
+                      ? 'bg-emerald-500 animate-pulse'
+                      : isLiveGpsTrackingEnabled
+                      ? 'bg-amber-500'
+                      : 'bg-slate-400'
+                  }`}
+                />
+                <span className="text-[11px] sm:text-xs whitespace-nowrap">
+                  {isLiveGpsTrackingEnabled ? 'Live' : 'Hemat'}
+                </span>
+              </button>
+            )}
 
-          <button
-            type="button"
-            onClick={handleRecenter}
-            className="flex items-center gap-1.5 min-h-[40px] px-3.5 py-2 bg-white/82 backdrop-blur-xl text-slate-800 hover:bg-white rounded-xl text-xs font-bold shadow-lg border border-white/85 cursor-pointer"
-          >
-            <Navigation className="w-3.5 h-3.5 text-[#B91C24]" />
-            <span className="hidden sm:inline">Pusatkan Rute</span>
-          </button>
+            <button
+              type="button"
+              onClick={handleFocusTruck}
+              className="flex items-center gap-1 min-h-[38px] px-2.5 py-1.5 bg-white/85 backdrop-blur-xl text-slate-800 hover:bg-white rounded-xl text-xs font-bold shadow-lg border border-white/85 cursor-pointer shrink-0"
+              title="Pusatkan ke Posisi Aktual Truk"
+            >
+              <Crosshair className="w-3.5 h-3.5 text-[#B91C24] shrink-0" />
+              <span className="hidden sm:inline">Truk</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setTileMode((prev) => (prev === 'osm' ? 'satellite' : 'osm'))}
+              className="flex items-center justify-center min-h-[38px] min-w-[38px] px-2 py-1.5 bg-white/85 backdrop-blur-xl text-slate-800 hover:bg-white rounded-xl text-xs font-bold shadow-lg border border-white/85 cursor-pointer shrink-0"
+              title={tileMode === 'osm' ? 'Ganti ke Citra Satelit' : 'Ganti ke Peta Jalan'}
+              aria-label={tileMode === 'osm' ? 'Ganti ke Citra Satelit' : 'Ganti ke Peta Jalan'}
+            >
+              <Layers className="w-4 h-4 text-slate-700" />
+            </button>
+
+            <button
+              type="button"
+              onClick={handleRecenter}
+              className="flex items-center gap-1 min-h-[38px] px-2.5 py-1.5 bg-white/85 backdrop-blur-xl text-slate-800 hover:bg-white rounded-xl text-xs font-bold shadow-lg border border-white/85 cursor-pointer shrink-0"
+              title="Pusatkan Rute Keseluruhan"
+            >
+              <Navigation className="w-3.5 h-3.5 text-[#B91C24] shrink-0" />
+              <span className="hidden sm:inline">Rute</span>
+            </button>
+          </div>
         </div>
       </div>
 

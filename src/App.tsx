@@ -67,6 +67,7 @@ import {
   computeLeadTimeFromCheckout,
   computeEtaTime,
 } from './utils/formatDuration';
+import { publishLiveTruckLocation } from './services/liveFleetService';
 
 type ActiveTab = 'dashboard' | 'detail' | 'map' | 'fleet' | 'profile' | 'public';
 
@@ -175,7 +176,12 @@ export default function App() {
       .map((t) => {
         const completedStops = t.stops.filter((s) => s.status === 'completed').length;
         const nextStop = t.stops.find((s) => s.status !== 'completed');
-        const activeCoord = nextStop?.coordinates || t.originDepo.coordinates;
+        const lastCompletedStop = t.stops.filter((s) => s.status === 'completed').slice(-1)[0];
+        const activeCoord: [number, number] =
+          lastCompletedStop?.coordinates ||
+          (t.originDepo.checkoutLocation?.latitude && t.originDepo.checkoutLocation?.longitude
+            ? [t.originDepo.checkoutLocation.latitude, t.originDepo.checkoutLocation.longitude]
+            : nextStop?.coordinates || t.originDepo.coordinates);
         return {
           id: t.id,
           tripCode: t.tripCode,
@@ -865,40 +871,67 @@ export default function App() {
     const confirmedStop = trip.stops.find((s) => s.id === dealerId);
     const isLast = trip.stops.findIndex((s) => s.id === dealerId) === trip.stops.length - 1;
     if (isLast) {
-      showToast('🎉 Seluruh pengiriman unit sepeda motor telah SELESAI!');
+      showToast('Pengiriman Selesai');
     } else {
-      showToast('✓ Konfirmasi serah terima dealer berhasil dicatat.');
+      showToast('Serah Terima Berhasil');
     }
 
-    if (sheetConnection && confirmedStop) {
-      const sheetDetails: string[] = [
-        `Perbarui baris ${confirmedStop.suratJalanNo} (${confirmedStop.dealerName}) di tab "${sheetConnection.jadwalSheet}" (Status "Selesai", Tgl/Waktu Serah Terima, Koordinat, Waktu Tempuh, Penerima: ${confirmationData.recipientName})`,
-        confirmationData.photoEvidenceUrl
-          ? 'Unggah foto bukti serah terima ke folder Google Drive & simpan link Drive di kolom Foto_Serah_Terima'
-          : 'Tanpa lampiran foto bukti serah terima',
-      ];
-      if (sheetConnection.suratJalanSheet) {
-        sheetDetails.push(
-          `Perbarui tab "${sheetConnection.suratJalanSheet}" (Tgl Terima, Waktu Terima, Lead Time & Status)`
-        );
-      }
+    if (confirmedStop) {
+      publishLiveTruckLocation(
+        trip.vehiclePlate,
+        trip.id,
+        confirmedStop.coordinates,
+        isLast ? 'completed' : 'in_progress',
+        trip.driverName
+      );
+    }
 
-      setHandoverSheetConfirm({
-        payload: {
-          title: 'Konfirmasi Kirim ke Google Sheet',
-          description: googleAccessToken
-            ? 'Apakah Anda ingin memperbarui data serah terima & bukti foto ini ke Google Sheet sekarang?'
-            : 'Sesi Google Anda belum aktif atau berakhir. Klik tombol di bawah untuk Sign in with Google lalu mengirim pembaruan ke Google Sheet.',
-          targetName: sheetConnection.spreadsheetTitle,
-          details: sheetDetails,
-          confirmLabel: googleAccessToken
-            ? 'Konfirmasi & Kirim ke Sheet'
-            : 'Sign in Google & Kirim',
-        },
-        dealerStop: confirmedStop,
-        confirmationData,
-        tripSnapshot: trip,
-      });
+    if (sheetConnection && confirmedStop && googleAccessToken) {
+      const currentTrip = trip;
+      const currentStop = confirmedStop;
+      const currentConfirmation = confirmationData;
+      const token = googleAccessToken;
+      (async () => {
+        try {
+          const res = await updateStopStatusAndLogInSheet(
+            token,
+            sheetConnection,
+            currentTrip,
+            currentStop,
+            currentConfirmation
+          );
+          if (res.uploadedPhotoUrl) {
+            const targetTripId = currentTrip.id;
+            const targetStopId = currentStop.id;
+            const driveImgUrl = res.uploadedPhotoUrl;
+            setTruckTrips((prevTrips) =>
+              prevTrips.map((prevTrip) => {
+                if (prevTrip.id !== targetTripId) return prevTrip;
+                return {
+                  ...prevTrip,
+                  stops: prevTrip.stops.map((s) =>
+                    s.id === targetStopId && s.confirmation
+                      ? {
+                          ...s,
+                          confirmation: {
+                            ...s.confirmation,
+                            photoEvidenceUrl: driveImgUrl,
+                          },
+                        }
+                      : s
+                  ),
+                };
+              })
+            );
+          }
+          const nowTime =
+            new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }) +
+            ' WIB';
+          setSheetConnection((prev) => (prev ? { ...prev, lastSyncedAt: nowTime } : prev));
+        } catch (err) {
+          console.warn('Background Sheet handover sync failed:', err);
+        }
+      })();
     }
   };
 
@@ -992,20 +1025,9 @@ export default function App() {
       );
       setHandoverSheetConfirm(null);
       if (res.statusUpdated) {
-        if (res.photoUploadWarning) {
-          showToast(
-            `✓ Google Sheet "${sheetConnection.spreadsheetTitle}" diperbarui, namun foto Drive gagal: ${res.photoUploadWarning}`,
-            8000
-          );
-        } else {
-          showToast(
-            res.uploadedPhotoUrl
-              ? `✓ Google Sheet "${sheetConnection.spreadsheetTitle}" & foto Drive diperbarui!`
-              : `✓ Google Sheet "${sheetConnection.spreadsheetTitle}" berhasil diperbarui!`
-          );
-        }
+        showToast('Serah Terima Berhasil');
       } else {
-        showToast('✓ Data lokal dicatat. Baris Surat Jalan tidak ditemukan pada tab Trip.');
+        showToast('Serah Terima Berhasil');
       }
     } catch (err) {
       setHandoverSheetConfirm(null);
@@ -1065,6 +1087,16 @@ export default function App() {
         };
       })
     );
+
+    if (actualLocation && actualLocation.latitude && actualLocation.longitude) {
+      publishLiveTruckLocation(
+        targetTrip.vehiclePlate,
+        targetTrip.id,
+        [actualLocation.latitude, actualLocation.longitude],
+        'departed',
+        targetTrip.driverName
+      );
+    }
 
     let sheetUpdated = false;
     let addedColsNote = '';
@@ -1202,18 +1234,7 @@ export default function App() {
 
     setIsSubmittingCheckout(false);
     setIsCheckoutModalOpen(false);
-    if (unmatchedWarning) {
-      showToast(
-        `⚠️ Check out dicatat lokal, tetapi baris trip tidak ditemukan pada tab "${sheetConnection?.jadwalSheet}".`
-      );
-    } else {
-      showToast(
-        sheetUpdated
-          ? `✓ Check out berhasil (${departureDate} ${departureTime}) & tersinkron ke Google Sheet${addedColsNote}${photoWarningNote}!`
-          : `✓ Check out gudang berhasil! Waktu berangkat tercatat (${departureDate} ${departureTime}).`,
-        photoWarningNote ? 8000 : 5000
-      );
-    }
+    showToast('Check Out Berhasil');
   };
 
   const handleRequestResetSimulation = (tripId?: string) => {
@@ -1570,9 +1591,11 @@ export default function App() {
       />
 
       {toastMessage && (
-        <div className="fixed bottom-20 sm:bottom-20 right-4 left-4 sm:left-auto sm:max-w-md z-[3000] bg-slate-900/88 backdrop-blur-xl text-white px-4 py-3 rounded-2xl shadow-[0_14px_36px_rgba(15,23,42,0.28)] border border-white/15 flex items-center gap-2.5 text-xs sm:text-sm animate-in slide-in-from-bottom duration-200">
-          <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-          <p className="font-semibold leading-snug">{toastMessage}</p>
+        <div className="fixed inset-0 z-[3000] flex items-center justify-center p-4 pointer-events-none">
+          <div className="pointer-events-auto bg-slate-900/92 backdrop-blur-xl text-white px-6 py-4 rounded-2xl shadow-[0_20px_50px_rgba(15,23,42,0.4)] border border-white/20 flex items-center gap-3 text-sm sm:text-base animate-in fade-in zoom-in-95 duration-200">
+            <CheckCircle2 className="w-5 h-5 text-emerald-400 shrink-0" />
+            <p className="font-bold tracking-tight">{toastMessage}</p>
+          </div>
         </div>
       )}
 

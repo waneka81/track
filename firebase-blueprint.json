@@ -125,6 +125,52 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "LiveFleetLocation": {
+      "title": "LiveFleetLocation",
+      "description": "Koordinat GPS aktual truk armada secara real-time.",
+      "type": "object",
+      "properties": {
+        "plate": {
+          "type": "string",
+          "description": "Nomor polisi armada.",
+          "minLength": 1,
+          "maxLength": 30
+        },
+        "tripId": {
+          "type": "string",
+          "description": "ID trip yang sedang berjalan.",
+          "maxLength": 128
+        },
+        "lat": {
+          "type": "number",
+          "description": "Latitude GPS aktual."
+        },
+        "lng": {
+          "type": "number",
+          "description": "Longitude GPS aktual."
+        },
+        "driverName": {
+          "type": "string",
+          "description": "Nama pengemudi armada.",
+          "maxLength": 100
+        },
+        "status": {
+          "type": "string",
+          "description": "Status perjalanan armada.",
+          "maxLength": 50
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp saat lokasi diperbarui."
+        }
+      },
+      "required": [
+        "plate",
+        "lat",
+        "lng"
+      ]
     }
   },
   "firestore": {
@@ -139,6 +185,12 @@
         "$ref": "#/entities/AdminUser"
       },
       "description": "Dokumen hak akses admin pengelola konfigurasi terpusat."
+    },
+    "/liveFleetLocations/{plateId}": {
+      "schema": {
+        "$ref": "#/entities/LiveFleetLocation"
+      },
+      "description": "Posisi GPS aktual armada secara real-time untuk pemantauan rute OpenStreetMap."
     }
   }
 }

@@ -381,21 +381,21 @@ export const DealerDetailView: React.FC<DealerDetailViewProps> = ({
         </div>
 
         <div className="divide-y divide-slate-200/50 text-xs sm:text-[13px] mt-1">
-          <div className="py-2 flex items-center justify-between gap-3 leading-tight">
+          <div className="py-1 flex items-center justify-between gap-3 leading-tight">
             <span className="text-slate-500 font-medium">No. Surat Jalan</span>
             <span className="font-mono font-bold text-slate-900 text-right truncate tabular-nums">
               {dealer.suratJalanNo}
             </span>
           </div>
 
-          <div className="py-2 flex items-center justify-between gap-3 leading-tight">
+          <div className="py-1 flex items-center justify-between gap-3 leading-tight">
             <span className="text-slate-500 font-medium">Tgl. Surat Jalan</span>
             <span className="font-mono font-semibold text-slate-800 text-right tabular-nums">
               {formatDateDDMMMYY(dealer.suratJalanDate)}
             </span>
           </div>
 
-          <div className="py-2 flex items-center justify-between gap-3 leading-tight">
+          <div className="py-1 flex items-center justify-between gap-3 leading-tight">
             <span className="text-slate-500 font-medium">Waktu Serah Terima</span>
             <span className="font-bold text-slate-900 text-right font-mono tabular-nums">
               {dealer.confirmation?.confirmedTime
@@ -406,7 +406,7 @@ export const DealerDetailView: React.FC<DealerDetailViewProps> = ({
             </span>
           </div>
 
-          <div className="pt-2 pb-0.5 flex items-center justify-between gap-3 leading-tight">
+          <div className="pt-1 pb-0.5 flex items-center justify-between gap-3 leading-tight">
             <span className="text-slate-500 font-medium">Waktu Tempuh</span>
             <span className="font-bold text-slate-900 text-right font-mono tabular-nums">
               {dealer.actionTime || dealer.confirmation?.confirmedTime
@@ -545,7 +545,7 @@ export const DealerDetailView: React.FC<DealerDetailViewProps> = ({
 
           <div className="grid grid-cols-2 gap-3 items-stretch flex-1">
             {/* Foto */}
-            <div className="relative rounded-2xl overflow-hidden border border-white/80 bg-slate-900/90 min-h-[132px] flex items-center justify-center">
+            <label className={`relative rounded-2xl overflow-hidden border border-white/80 bg-slate-900/90 min-h-[132px] flex items-center justify-center ${!isAlreadyConfirmed ? 'cursor-pointer hover:ring-2 hover:ring-[#B91C24]/50 transition-all' : ''}`}>
               {photoUrl ? (
                 <img
                   src={photoUrl}
@@ -554,26 +554,37 @@ export const DealerDetailView: React.FC<DealerDetailViewProps> = ({
                   className="w-full h-full object-cover absolute inset-0"
                 />
               ) : (
-                <div className="flex flex-col items-center justify-center text-slate-300 text-xs p-3 text-center">
+                <div className="flex flex-col items-center justify-center text-slate-300 text-xs p-3 text-center pointer-events-none">
                   <Camera className="w-6 h-6 mb-1.5 text-slate-400" />
-                  <span>Belum ada foto</span>
+                  <span>Ketuk untuk Ambil Foto</span>
                 </div>
               )}
 
-              {!isAlreadyConfirmed && (
-                <label className="absolute bottom-2 right-2 px-2.5 py-1.5 bg-white/90 backdrop-blur-md hover:bg-white text-slate-900 rounded-xl text-xs font-bold shadow cursor-pointer transition-colors flex items-center gap-1.5">
-                  <Upload className="w-3.5 h-3.5 text-[#B91C24]" />
-                  <span>{photoUrl ? 'Ganti' : 'Foto'}</span>
-                  <input
-                    type="file"
-                    accept="image/*"
-                    capture="environment"
-                    onChange={handleFileUpload}
-                    className="hidden"
-                  />
-                </label>
+              {photoUrl && !isAlreadyConfirmed && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    setPhotoUrl('');
+                  }}
+                  aria-label="Hapus foto"
+                  className="absolute top-1.5 right-1.5 w-6 h-6 rounded-full bg-slate-900/75 hover:bg-slate-900 text-white flex items-center justify-center cursor-pointer z-10"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
               )}
-            </div>
+
+              {!isAlreadyConfirmed && (
+                <input
+                  type="file"
+                  accept="image/*"
+                  capture="environment"
+                  onChange={handleFileUpload}
+                  className="hidden"
+                />
+              )}
+            </label>
 
             {/* Geotag Lokasi */}
             <div className="p-3 glass-subsurface rounded-2xl flex flex-col justify-between gap-1.5 text-xs min-w-0">
@@ -795,8 +806,8 @@ export const DealerDetailView: React.FC<DealerDetailViewProps> = ({
                   {!isWarehouseDeparted
                     ? 'Wajib Check Out Gudang Dahulu'
                     : isLastStop
-                    ? 'Konfirmasi Serah Terima Terakhir & Selesai'
-                    : 'Konfirmasi Serah Terima Unit'}
+                    ? 'Konfirmasi dan Selesai'
+                    : 'Konfirmasi'}
                 </span>
               </button>
             </div>
