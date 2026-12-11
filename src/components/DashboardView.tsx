@@ -845,7 +845,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       {/* Main Content Overlapping Curved Band */}
       <div className="w-full max-w-6xl mx-auto px-3 sm:px-5 -mt-4 pb-6 space-y-3 relative z-10">
         {/* Driver Identity Frosted Glass Card */}
-        <div className="glass-panel-strong rounded-2xl px-3.5 py-3 sm:px-4 sm:py-3.5 flex items-center justify-between gap-2.5">
+        <div className="bg-white/98 backdrop-blur-md rounded-2xl px-3.5 py-3 sm:px-4 sm:py-3.5 flex items-center justify-between gap-2.5 shadow-md border border-slate-200/80">
           <div className="flex items-center gap-2.5 sm:gap-3 min-w-0 flex-1">
             <button
               type="button"
