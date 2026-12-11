@@ -821,7 +821,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   return (
     <div className="w-full flex-1 min-h-0 overflow-y-auto">
       {/* Frosted Crimson Date & Time Strip */}
-      <div className="w-full glass-header-bar pt-1 pb-6 px-3 sm:px-6 relative overflow-hidden">
+      <div className="w-full glass-header-bar pt-0 pb-6 px-3 sm:px-6 relative overflow-hidden">
         <div
           className="pointer-events-none absolute -top-10 right-12 w-44 h-44 rounded-full bg-white/10 blur-2xl"
           aria-hidden="true"

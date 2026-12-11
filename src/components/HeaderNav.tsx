@@ -27,7 +27,7 @@ export const HeaderNav: React.FC<HeaderNavProps> = ({
   isSheetConnected,
 }) => {
   return (
-    <header className="shrink-0 z-[1100] glass-header-bar text-white border-b border-white/15 pt-[env(safe-area-inset-top)]">
+    <header className="shrink-0 z-[1100] glass-header-bar text-white pt-[env(safe-area-inset-top)]">
       <div className="w-full max-w-6xl mx-auto flex items-center justify-between gap-3 sm:gap-8 px-3 sm:px-6 h-14">
         {/* Zone 1: Brand Mark */}
         <button
