@@ -85,7 +85,7 @@ export const FloatingBottomNav: React.FC<FloatingBottomNavProps> = ({
     <nav
       role="navigation"
       aria-label="Navigasi Menu Bawah"
-      className="shrink-0 w-full glass-bottom-nav rounded-t-2xl sm:rounded-none z-[1000] select-none"
+      className="shrink-0 w-full glass-bottom-nav rounded-t-2xl sm:rounded-none z-[1000] select-none pb-[env(safe-area-inset-bottom)]"
     >
       <div className={`w-full max-w-6xl mx-auto grid ${gridColsClass} h-16 px-1.5 sm:px-6 gap-1`}>
         {navItems.map((item) => {

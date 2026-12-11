@@ -32,6 +32,7 @@ import { FloatingBottomNav } from './components/FloatingBottomNav';
 import { GoogleSheetsModal } from './components/GoogleSheetsModal';
 import { SheetConfirmDialog, SheetConfirmPayload } from './components/SheetConfirmDialog';
 import { WarehouseCheckoutModal } from './components/WarehouseCheckoutModal';
+import { OfflineIndicator } from './components/OfflineIndicator';
 import {
   initGoogleAuth,
   googleSignIn,
@@ -1353,7 +1354,12 @@ export default function App() {
     trip.stops.findIndex((s) => s.id === currentSelectedDealer.id) === trip.stops.length - 1;
 
   if (!isLoggedIn) {
-    return <LoginModal onLogin={handleLogin} onGoogleLogin={handleLoginWithGoogle} />;
+    return (
+      <>
+        <LoginModal onLogin={handleLogin} onGoogleLogin={handleLoginWithGoogle} />
+        <OfflineIndicator />
+      </>
+    );
   }
 
   return (
@@ -1575,6 +1581,7 @@ export default function App() {
         userRole={userRole}
         onNavigate={navigateToTab}
       />
+      <OfflineIndicator />
     </div>
   );
 }

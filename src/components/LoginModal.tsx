@@ -3,6 +3,8 @@ import { UserRole } from '../types/logistics';
 import { Truck, Lock, User, ArrowRight, Eye, EyeOff, Building2, Search } from 'lucide-react';
 import { playNotificationChime } from '../utils/audio';
 import { GoogleSignInButton } from './GoogleSignInButton';
+import { PWAInstallButton } from './PWAInstallButton';
+import { FullscreenButton } from './FullscreenButton';
 
 interface LoginModalProps {
   onLogin: (role: UserRole, username: string) => void;
@@ -34,7 +36,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({ onLogin, onGoogleLogin }
   return (
     <div className="min-h-screen glass-app-canvas flex flex-col relative overflow-x-hidden">
       {/* Frosted Crimson Brand Header */}
-      <div className="w-full glass-header-bar pt-10 pb-22 px-4 text-center text-white relative overflow-hidden">
+      <div className="w-full glass-header-bar pt-[calc(2.5rem+env(safe-area-inset-top))] pb-22 px-4 text-center text-white relative overflow-hidden">
         <div
           className="pointer-events-none absolute -top-16 -right-12 w-56 h-56 rounded-full bg-white/12 blur-2xl"
           aria-hidden="true"
@@ -206,6 +208,11 @@ export const LoginModal: React.FC<LoginModalProps> = ({ onLogin, onGoogleLogin }
               <ArrowRight className="w-4 h-4" />
             </button>
           </form>
+
+          <div className="space-y-2">
+            <FullscreenButton variant="card" />
+            <PWAInstallButton variant="card" />
+          </div>
         </div>
       </div>
     </div>

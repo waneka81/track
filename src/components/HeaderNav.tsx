@@ -2,6 +2,7 @@ import React from 'react';
 import { UserRole, RouteAlert } from '../types/logistics';
 import { Truck, LogOut, LogIn, FileSpreadsheet } from 'lucide-react';
 import { NotificationCenter } from './NotificationCenter';
+import { FullscreenButton } from './FullscreenButton';
 
 interface HeaderNavProps {
   currentTab: 'dashboard' | 'detail' | 'map' | 'fleet' | 'profile' | 'public';
@@ -27,7 +28,7 @@ export const HeaderNav: React.FC<HeaderNavProps> = ({
   isSheetConnected,
 }) => {
   return (
-    <header className="shrink-0 z-[1100] glass-header-bar text-white border-b border-white/15">
+    <header className="shrink-0 z-[1100] glass-header-bar text-white border-b border-white/15 pt-[env(safe-area-inset-top)]">
       <div className="w-full max-w-6xl mx-auto flex items-center justify-between gap-3 sm:gap-8 px-3 sm:px-6 h-14">
         {/* Zone 1: Brand Mark */}
         <button
@@ -126,12 +127,13 @@ export const HeaderNav: React.FC<HeaderNavProps> = ({
           </button>
         </nav>
 
-        {/* Zone 3: Primary Sheet Action + Notifications + Session */}
+        {/* Zone 3: Fullscreen + Primary Sheet Action + Notifications + Session */}
         <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          <FullscreenButton variant="header" />
           <button
             type="button"
             onClick={onOpenSheetsSync}
-            className={`flex items-center justify-center gap-1.5 min-w-[40px] min-h-[40px] px-2.5 sm:px-3.5 rounded-full text-xs font-bold transition-all cursor-pointer whitespace-nowrap shrink-0 backdrop-blur-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white ${
+            className={`flex items-center justify-center gap-1.5 min-w-[36px] min-h-[36px] sm:min-w-[40px] sm:min-h-[40px] px-2 sm:px-3.5 rounded-full text-xs font-bold transition-all cursor-pointer whitespace-nowrap shrink-0 backdrop-blur-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white ${
               isSheetConnected
                 ? 'bg-white/95 text-slate-900 hover:bg-white shadow-[0_4px_14px_rgba(0,0,0,0.12)] border border-white'
                 : 'bg-white/15 text-white hover:bg-white/25 border border-white/30'
@@ -156,7 +158,7 @@ export const HeaderNav: React.FC<HeaderNavProps> = ({
           <button
             type="button"
             onClick={onLogout}
-            className="w-10 h-10 flex items-center justify-center text-white bg-white/15 hover:bg-white/25 active:bg-white/30 backdrop-blur-md border border-white/30 rounded-full transition-colors cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+            className="w-9 h-9 sm:w-10 sm:h-10 flex items-center justify-center text-white bg-white/15 hover:bg-white/25 active:bg-white/30 backdrop-blur-md border border-white/30 rounded-full transition-colors cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
             title={userRole === 'public' ? 'Masuk ke Akun' : 'Keluar / Ganti Akun'}
             aria-label={userRole === 'public' ? 'Masuk' : 'Keluar'}
           >
