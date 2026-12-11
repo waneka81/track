@@ -44,6 +44,12 @@
           "description": "Nama tab mapping email driver (Master_Driver).",
           "maxLength": 120
         },
+        "photoUploadWebAppUrl": {
+          "type": "string",
+          "description": "URL Google Apps Script Web App pemilik Drive pusat untuk arsip foto Check Out & Serah Terima.",
+          "maxLength": 500,
+          "pattern": "^(|https://script\\.google\\.com/.+)$"
+        },
         "updatedByUid": {
           "type": "string",
           "description": "UID admin yang terakhir memperbarui konfigurasi.",

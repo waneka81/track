@@ -51,6 +51,7 @@ export interface SheetConnectionConfig {
   logSheet: string;
   driverSheet?: string;
   dealerSheet?: string;
+  photoUploadWebAppUrl?: string;
   vehiclePlateFilter?: string;
   lastSyncedAt?: string;
 }
@@ -83,6 +84,24 @@ export class GoogleAuthExpiredError extends Error {
   }
 }
 
+export class GoogleDrivePermissionError extends Error {
+  constructor(
+    message = 'Izin Google Drive belum diberikan pada sesi login Anda. Silakan setujui akses Google Drive saat diminta.'
+  ) {
+    super(message);
+    this.name = 'GoogleDrivePermissionError';
+  }
+}
+
+export class GoogleDriveStorageError extends Error {
+  constructor(
+    message = 'Penyimpanan Google Drive pada akun Google yang login penuh atau mencapai batas kuota.'
+  ) {
+    super(message);
+    this.name = 'GoogleDriveStorageError';
+  }
+}
+
 export function extractSpreadsheetId(input: string): string {
   const trimmed = input.trim();
   const match = trimmed.match(/\/spreadsheets\/d\/([a-zA-Z0-9-_]+)/);
@@ -111,6 +130,7 @@ function columnIndexToLetter(colIdxZeroBased: number): string {
 async function googleFetch(url: string, accessToken: string, init?: RequestInit) {
   const res = await fetch(url, {
     ...init,
+    cache: init?.cache ?? 'no-store',
     headers: {
       Authorization: `Bearer ${accessToken}`,
       'Content-Type': 'application/json',
@@ -124,7 +144,17 @@ async function googleFetch(url: string, accessToken: string, init?: RequestInit)
 
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
-    const apiMsg = data?.error?.message || `Permintaan Google API gagal (${res.status})`;
+    const rawMsg = String(data?.error?.message || '');
+    if (
+      res.status === 429 ||
+      rawMsg.toLowerCase().includes('quota exceeded') ||
+      rawMsg.toLowerCase().includes('rate limit')
+    ) {
+      throw new Error(
+        'Batas permintaan baca Google Sheets per menit sementara tercapai. Tunggu ±30–60 detik lalu coba lagi.'
+      );
+    }
+    const apiMsg = rawMsg || `Permintaan Google API gagal (${res.status})`;
     throw new Error(apiMsg);
   }
   return data;
@@ -182,6 +212,36 @@ export async function readSheetValues(
   return (data.values || []) as string[][];
 }
 
+export async function readMultipleSheetValues(
+  accessToken: string,
+  spreadsheetId: string,
+  sheetTitles: string[]
+): Promise<Record<string, string[][]>> {
+  const uniqueTitles = Array.from(
+    new Set(sheetTitles.map((t) => (t || '').trim()).filter(Boolean))
+  );
+  const result: Record<string, string[][]> = {};
+  if (uniqueTitles.length === 0) return result;
+
+  if (uniqueTitles.length === 1) {
+    result[uniqueTitles[0]] = await readSheetValues(accessToken, spreadsheetId, uniqueTitles[0]);
+    return result;
+  }
+
+  const rangesQuery = uniqueTitles
+    .map((title) => `ranges=${encodeURIComponent(quoteSheetName(title))}`)
+    .join('&');
+  const url = `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(
+    spreadsheetId
+  )}/values:batchGet?${rangesQuery}`;
+  const data = await googleFetch(url, accessToken);
+  const valueRanges: Array<{ values?: string[][] }> = data.valueRanges || [];
+  uniqueTitles.forEach((title, idx) => {
+    result[title] = (valueRanges[idx]?.values || []) as string[][];
+  });
+  return result;
+}
+
 export async function readTripSheetValues(
   accessToken: string,
   spreadsheetId: string,
@@ -219,8 +279,73 @@ export async function readTripSheetValues(
   });
 }
 
-const DRIVE_PHOTO_FOLDER_NAME = 'DAMTrack_Foto_Pengiriman';
+const DRIVE_PHOTO_FOLDER_NAME = 'DAMTrack';
 let cachedPhotoFolderId: string | null = null;
+
+export function clearDrivePhotoFolderCache() {
+  cachedPhotoFolderId = null;
+}
+
+async function tokenHasDriveFileScope(accessToken: string): Promise<boolean> {
+  if (!accessToken) return false;
+  try {
+    const res = await fetch(
+      `https://oauth2.googleapis.com/tokeninfo?access_token=${encodeURIComponent(accessToken)}`,
+      { cache: 'no-store' }
+    );
+    if (!res.ok) return false;
+    const data = await res.json().catch(() => ({}));
+    const scopeStr = String(data?.scope || '');
+    return (
+      scopeStr.includes('https://www.googleapis.com/auth/drive.file') ||
+      scopeStr.includes('https://www.googleapis.com/auth/drive')
+    );
+  } catch {
+    return false;
+  }
+}
+
+function classifyDriveError(status: number, errData: any, fallbackMessage: string): Error {
+  const apiMessage = String(errData?.error?.message || '');
+  const reason = String(errData?.error?.errors?.[0]?.reason || '').toLowerCase();
+  const lowerMsg = apiMessage.toLowerCase();
+
+  if (status === 401) {
+    return new GoogleAuthExpiredError('Token Google kedaluwarsa. Silakan Sign in with Google ulang.');
+  }
+  if (
+    status === 507 ||
+    reason === 'storagequotaexceeded' ||
+    reason.includes('quota') ||
+    lowerMsg.includes('storage quota') ||
+    lowerMsg.includes('quota has been exceeded')
+  ) {
+    return new GoogleDriveStorageError(
+      'Penyimpanan akun Google yang login mencapai batas kuota (termasuk Gmail, Google Foto & Sampah Drive).'
+    );
+  }
+  if (reason === 'accessnotconfigured' || lowerMsg.includes('has not been used in project') || lowerMsg.includes('is disabled')) {
+    return new Error(
+      'Google Drive API belum aktif di Google Cloud Project aplikasi ini. Aktifkan Google Drive API di Google Cloud Console terlebih dahulu.'
+    );
+  }
+  if (
+    status === 403 &&
+    (reason.includes('insufficient') ||
+      reason.includes('permission') ||
+      reason.includes('forbidden') ||
+      reason.includes('auth') ||
+      lowerMsg.includes('insufficient') ||
+      lowerMsg.includes('scope') ||
+      lowerMsg.includes('permission') ||
+      !apiMessage)
+  ) {
+    return new GoogleDrivePermissionError(
+      'Aplikasi belum memiliki izin akses Google Drive pada sesi login Anda. Klik lanjutkan untuk menyetujui izin Google Drive.'
+    );
+  }
+  return new Error(apiMessage || fallbackMessage);
+}
 
 function extractDriveFileId(rawUrl: string): string | null {
   if (!rawUrl) return null;
@@ -265,43 +390,94 @@ function usesSemicolonFormulaLocale(locale?: string): boolean {
 export function buildSheetPhotoCellValue(
   rawOrViewUrl: string,
   imageUrl?: string,
-  locale?: string
+  _locale?: string
 ): string {
   const trimmed = (rawOrViewUrl || '').trim();
   if (!trimmed && !imageUrl) return '';
   if (trimmed.startsWith('data:image/')) return '';
 
   const fileId = extractDriveFileId(trimmed) || (imageUrl ? extractDriveFileId(imageUrl) : null);
-  const resolvedViewUrl = fileId
-    ? `https://drive.google.com/file/d/${fileId}/view`
-    : trimmed;
-  const resolvedImgUrl =
-    imageUrl ||
-    (fileId
-      ? `https://drive.google.com/thumbnail?id=${fileId}&sz=w800`
-      : /^https?:\/\//i.test(trimmed)
-      ? trimmed
-      : '');
-
-  if (!resolvedImgUrl) return resolvedViewUrl;
-  const sep = usesSemicolonFormulaLocale(locale) ? ';' : ',';
-  const safeView = resolvedViewUrl.replace(/"/g, '""');
-  const safeImg = resolvedImgUrl.replace(/"/g, '""');
-  return `=HYPERLINK("${safeView}"${sep} IMAGE("${safeImg}"))`;
+  if (fileId) {
+    return `https://drive.google.com/file/d/${fileId}/view`;
+  }
+  return /^https?:\/\//i.test(trimmed) ? trimmed : '';
 }
 
-function dataUrlToBlobParts(dataUrl: string): { mimeType: string; bytes: Uint8Array } {
+function parseDataUrlBase64(dataUrl: string): { mimeType: string; base64: string } {
   const match = dataUrl.match(/^data:([^;]+);base64,(.+)$/);
   if (!match) {
     throw new Error('Format data URL foto tidak valid.');
   }
-  const mimeType = match[1] || 'image/jpeg';
-  const binStr = atob(match[2]);
-  const bytes = new Uint8Array(binStr.length);
-  for (let i = 0; i < binStr.length; i++) {
-    bytes[i] = binStr.charCodeAt(i);
+  return {
+    mimeType: match[1] || 'image/jpeg',
+    base64: match[2],
+  };
+}
+
+function formatBytesGB(bytesNum: number): string {
+  if (!Number.isFinite(bytesNum) || bytesNum <= 0) return '0 GB';
+  const gb = bytesNum / (1024 * 1024 * 1024);
+  if (gb >= 0.1) return `${gb.toFixed(2)} GB`;
+  const mb = bytesNum / (1024 * 1024);
+  return `${mb.toFixed(1)} MB`;
+}
+
+async function fetchDriveStorageDiagnostic(accessToken: string): Promise<string | null> {
+  try {
+    const res = await fetch(
+      'https://www.googleapis.com/drive/v3/about?fields=user(emailAddress),storageQuota(limit,usage,usageInDrive,usageInDriveTrash)',
+      { headers: { Authorization: `Bearer ${accessToken}` }, cache: 'no-store' }
+    );
+    if (!res.ok) return null;
+    const data = await res.json().catch(() => null);
+    if (!data) return null;
+    const email = data.user?.emailAddress ? String(data.user.emailAddress) : '';
+    const q = data.storageQuota || {};
+    const limit = Number(q.limit || 0);
+    const usage = Number(q.usage || 0);
+    const trash = Number(q.usageInDriveTrash || 0);
+    const pct = limit > 0 ? Math.min(100, Math.round((usage / limit) * 100)) : null;
+    const trashNote = trash > 50 * 1024 * 1024 ? `, Sampah Drive: ${formatBytesGB(trash)}` : '';
+    if (limit > 0) {
+      return `Akun ${email || 'Google'} terpakai ${formatBytesGB(usage)} / ${formatBytesGB(limit)} (${pct}%${trashNote}). Kosongkan Sampah Drive atau periksa akun Google yang login.`;
+    }
+    if (email) {
+      return `Kuota Drive akun ${email} dibatasi administrator/organisasi.`;
+    }
+    return null;
+  } catch {
+    return null;
   }
-  return { mimeType, bytes };
+}
+
+async function createDrivePhotoFolder(accessToken: string): Promise<string | undefined> {
+  const createFetch = await fetch(
+    'https://www.googleapis.com/drive/v3/files?fields=id',
+    {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        name: DRIVE_PHOTO_FOLDER_NAME,
+        mimeType: 'application/vnd.google-apps.folder',
+        appProperties: {
+          damtrackPhotoFolder: 'true',
+        },
+      }),
+    }
+  );
+  const createData = await createFetch.json().catch(() => ({}));
+  if (!createFetch.ok) {
+    throw classifyDriveError(
+      createFetch.status,
+      createData,
+      `Gagal membuat folder foto di Google Drive (${createFetch.status}).`
+    );
+  }
+  cachedPhotoFolderId = createData.id || null;
+  return cachedPhotoFolderId || undefined;
 }
 
 async function ensureDrivePhotoFolder(accessToken: string): Promise<string | undefined> {
@@ -310,62 +486,266 @@ async function ensureDrivePhotoFolder(accessToken: string): Promise<string | und
       const checkRes = await fetch(
         `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(
           cachedPhotoFolderId
-        )}?fields=id,trashed`,
-        { headers: { Authorization: `Bearer ${accessToken}` } }
+        )}?fields=id,name,trashed,ownedByMe,capabilities(canAddChildren)`,
+        { headers: { Authorization: `Bearer ${accessToken}` }, cache: 'no-store' }
       );
+      if (checkRes.status === 401) {
+        cachedPhotoFolderId = null;
+        throw new GoogleAuthExpiredError('Token Google kedaluwarsa. Silakan Sign in with Google ulang.');
+      }
       if (checkRes.ok) {
         const info = await checkRes.json();
-        if (info?.id && !info?.trashed) {
+        if (
+          info?.id &&
+          !info?.trashed &&
+          info?.name === DRIVE_PHOTO_FOLDER_NAME &&
+          info?.ownedByMe !== false &&
+          info?.capabilities?.canAddChildren !== false
+        ) {
           return info.id;
         }
       }
-    } catch {
+      cachedPhotoFolderId = null;
+    } catch (err) {
+      if (err instanceof GoogleAuthExpiredError) throw err;
       cachedPhotoFolderId = null;
     }
   }
 
+  // Only select folders owned by the signed-in user ('me' in owners) so a shared folder
+  // belonging to another account with full storage or restricted permissions is never picked.
   const q = encodeURIComponent(
-    `name='${DRIVE_PHOTO_FOLDER_NAME}' and mimeType='application/vnd.google-apps.folder' and trashed=false`
+    `name='${DRIVE_PHOTO_FOLDER_NAME}' and mimeType='application/vnd.google-apps.folder' and trashed=false and 'me' in owners`
   );
   const listRes = await fetch(
-    `https://www.googleapis.com/drive/v3/files?q=${q}&fields=files(id,name)&pageSize=5`,
-    { headers: { Authorization: `Bearer ${accessToken}` } }
+    `https://www.googleapis.com/drive/v3/files?q=${q}&fields=files(id,name,ownedByMe,appProperties,capabilities(canAddChildren))&pageSize=10`,
+    { headers: { Authorization: `Bearer ${accessToken}` }, cache: 'no-store' }
   );
-  if (listRes.status === 401) {
-    throw new GoogleAuthExpiredError('Token Google kedaluwarsa. Silakan Sign in with Google ulang.');
-  }
-  if (listRes.status === 403) {
-    throw new Error(
-      'Izin simpan ke Google Drive belum aktif di sesi login Anda. Putuskan koneksi Google di menu Sync lalu Sign in with Google ulang.'
+  if (!listRes.ok) {
+    const listErr = await listRes.json().catch(() => ({}));
+    throw classifyDriveError(
+      listRes.status,
+      listErr,
+      `Gagal mengakses folder Google Drive (${listRes.status}).`
     );
   }
-  if (listRes.ok) {
-    const listData = await listRes.json().catch(() => ({}));
-    if (listData?.files?.[0]?.id) {
-      cachedPhotoFolderId = listData.files[0].id;
-      return cachedPhotoFolderId || undefined;
-    }
+  const listData = await listRes.json().catch(() => ({}));
+  const candidateFolders = (listData?.files || []).filter(
+    (f: any) => f?.id && f?.ownedByMe !== false && f?.capabilities?.canAddChildren !== false
+  );
+  const appOwnedFolder = candidateFolders.find(
+    (f: any) => f?.appProperties?.damtrackPhotoFolder === 'true'
+  );
+  const writableFolder = appOwnedFolder || candidateFolders[0];
+  if (writableFolder?.id) {
+    cachedPhotoFolderId = writableFolder.id;
+    return cachedPhotoFolderId || undefined;
   }
 
-  const createRes = await googleFetch(
-    'https://www.googleapis.com/drive/v3/files?fields=id',
-    accessToken,
+  return createDrivePhotoFolder(accessToken);
+}
+
+async function performDriveMultipartUpload(
+  accessToken: string,
+  safeName: string,
+  mimeType: string,
+  base64: string,
+  parentFolderId?: string
+): Promise<Response> {
+  const boundary = `damtrack_upload_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+  const metadata = {
+    name: safeName,
+    mimeType,
+    ...(parentFolderId ? { parents: [parentFolderId] } : {}),
+  };
+
+  const multipartBody =
+    `--${boundary}\r\n` +
+    `Content-Type: application/json; charset=UTF-8\r\n\r\n` +
+    `${JSON.stringify(metadata)}\r\n` +
+    `--${boundary}\r\n` +
+    `Content-Type: ${mimeType}\r\n` +
+    `Content-Transfer-Encoding: base64\r\n\r\n` +
+    `${base64}\r\n` +
+    `--${boundary}--`;
+
+  return fetch(
+    'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,webViewLink',
     {
       method: 'POST',
-      body: JSON.stringify({
-        name: DRIVE_PHOTO_FOLDER_NAME,
-        mimeType: 'application/vnd.google-apps.folder',
-      }),
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        'Content-Type': `multipart/related; boundary=${boundary}`,
+      },
+      body: multipartBody,
     }
   );
-  cachedPhotoFolderId = createRes.id || null;
-  return cachedPhotoFolderId || undefined;
+}
+
+export const APPS_SCRIPT_UPLOADER_TEMPLATE = `const FOLDER_NAME = 'DAMTrack';
+
+function getOrCreateFolder_() {
+  var folders = DriveApp.getFoldersByName(FOLDER_NAME);
+  return folders.hasNext() ? folders.next() : DriveApp.createFolder(FOLDER_NAME);
+}
+
+function jsonOut_(obj) {
+  return ContentService
+    .createTextOutput(JSON.stringify(obj))
+    .setMimeType(ContentService.MimeType.JSON);
+}
+
+function doGet() {
+  var folder = getOrCreateFolder_();
+  return jsonOut_({
+    ok: true,
+    service: 'DAMTrack Photo Uploader',
+    folderName: folder.getName(),
+    folderId: folder.getId(),
+  });
+}
+
+function doPost(e) {
+  try {
+    var payload = JSON.parse((e && e.postData && e.postData.contents) || '{}');
+    if (!payload.base64) {
+      return jsonOut_({ ok: false, error: 'Data foto base64 kosong.' });
+    }
+    var mimeType = payload.mimeType || 'image/jpeg';
+    var fileName = String(payload.fileName || ('DAMTrack_' + Date.now() + '.jpg'))
+      .replace(/[^a-zA-Z0-9._-]+/g, '_');
+    var bytes = Utilities.base64Decode(payload.base64);
+    var blob = Utilities.newBlob(bytes, mimeType, fileName);
+    var folder = getOrCreateFolder_();
+    var file = folder.createFile(blob);
+    try {
+      file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+    } catch (shareErr) {}
+    var fileId = file.getId();
+    return jsonOut_({
+      ok: true,
+      fileId: fileId,
+      viewUrl: 'https://drive.google.com/file/d/' + fileId + '/view',
+      imageUrl: 'https://drive.google.com/thumbnail?id=' + fileId + '&sz=w800',
+    });
+  } catch (err) {
+    return jsonOut_({
+      ok: false,
+      error: err && err.message ? err.message : String(err),
+    });
+  }
+}`;
+
+export function isValidAppsScriptWebAppUrl(url?: string | null): boolean {
+  const trimmed = (url || '').trim();
+  return /^https:\/\/script\.google\.com\/.+$/i.test(trimmed);
+}
+
+export async function testPhotoUploaderWebApp(
+  webAppUrl: string
+): Promise<{ ok: boolean; folderName?: string }> {
+  const trimmed = webAppUrl.trim();
+  if (!isValidAppsScriptWebAppUrl(trimmed)) {
+    throw new Error(
+      'URL Google Apps Script tidak valid. Harus diawali https://script.google.com/...'
+    );
+  }
+
+  let res: Response;
+  try {
+    res = await fetch(trimmed, {
+      method: 'GET',
+      redirect: 'follow',
+      cache: 'no-store',
+    });
+  } catch {
+    throw new Error(
+      'Tidak dapat terhubung ke Apps Script. Pastikan saat Deploy Web App: "Execute as" = Me (pemilik Drive) dan "Who has access" = Anyone (Siapa saja).'
+    );
+  }
+
+  const rawText = await res.text().catch(() => '');
+  let data: any = null;
+  try {
+    data = JSON.parse(rawText);
+  } catch {
+    throw new Error(
+      'Respon Apps Script bukan JSON. Pastikan URL berakhir "/exec" dan "Who has access" diatur ke "Anyone (Siapa saja)".'
+    );
+  }
+
+  if (!res.ok || !data?.ok) {
+    throw new Error(
+      String(data?.error || 'Apps Script mengembalikan error saat uji koneksi.')
+    );
+  }
+
+  return {
+    ok: true,
+    folderName: data.folderName ? String(data.folderName) : DRIVE_PHOTO_FOLDER_NAME,
+  };
+}
+
+async function uploadPhotoViaAppsScript(
+  webAppUrl: string,
+  mimeType: string,
+  base64: string,
+  fileName: string
+): Promise<{ fileId: string; viewUrl: string; imageUrl: string }> {
+  let res: Response;
+  try {
+    res = await fetch(webAppUrl.trim(), {
+      method: 'POST',
+      redirect: 'follow',
+      cache: 'no-store',
+      headers: {
+        // Use text/plain so the browser skips CORS preflight OPTIONS, which Google Apps Script does not support.
+        'Content-Type': 'text/plain;charset=utf-8',
+      },
+      body: JSON.stringify({
+        fileName,
+        mimeType,
+        base64,
+        folderName: DRIVE_PHOTO_FOLDER_NAME,
+      }),
+    });
+  } catch {
+    throw new Error(
+      'Gagal mengirim foto ke Apps Script Drive Pusat. Periksa koneksi atau pastikan akses deployment diatur ke "Anyone (Siapa saja)".'
+    );
+  }
+
+  const rawText = await res.text().catch(() => '');
+  let data: any = null;
+  try {
+    data = JSON.parse(rawText);
+  } catch {
+    throw new Error(
+      'Respon Apps Script Drive Pusat tidak valid. Pastikan Web App aktif dengan akses "Anyone (Siapa saja)".'
+    );
+  }
+
+  if (!res.ok || !data?.ok || !data?.fileId) {
+    throw new Error(
+      String(data?.error || 'Apps Script Drive Pusat gagal menyimpan foto.')
+    );
+  }
+
+  const fileId = String(data.fileId);
+  return {
+    fileId,
+    viewUrl: String(data.viewUrl || `https://drive.google.com/file/d/${fileId}/view`),
+    imageUrl: String(
+      data.imageUrl || `https://drive.google.com/thumbnail?id=${fileId}&sz=w800`
+    ),
+  };
 }
 
 export async function uploadPhotoToGoogleDrive(
   accessToken: string,
   photoDataUrlOrLink: string,
-  fileName: string
+  fileName: string,
+  options?: { webAppUrl?: string }
 ): Promise<{ fileId: string; viewUrl: string; imageUrl: string } | null> {
   const raw = (photoDataUrlOrLink || '').trim();
   if (!raw) return null;
@@ -382,49 +762,89 @@ export async function uploadPhotoToGoogleDrive(
     return { fileId: '', viewUrl: raw, imageUrl: raw };
   }
 
-  const { mimeType, bytes } = dataUrlToBlobParts(raw);
-  const folderId = await ensureDrivePhotoFolder(accessToken);
-
+  const { mimeType, base64 } = parseDataUrlBase64(raw);
   const safeName = fileName.replace(/[^a-zA-Z0-9._-]+/g, '_');
-  const metadataBlob = new Blob(
-    [
-      JSON.stringify({
-        name: safeName,
-        mimeType,
-        ...(folderId ? { parents: [folderId] } : {}),
-      }),
-    ],
-    { type: 'application/json' }
-  );
-  const fileBuffer = new ArrayBuffer(bytes.byteLength);
-  new Uint8Array(fileBuffer).set(bytes);
-  const fileBlob = new Blob([fileBuffer], { type: mimeType });
-  const form = new FormData();
-  form.append('metadata', metadataBlob);
-  form.append('file', fileBlob);
 
-  const uploadRes = await fetch(
-    'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,webViewLink',
-    {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${accessToken}`,
-      },
-      body: form,
-    }
-  );
-
-  if (uploadRes.status === 401) {
-    throw new GoogleAuthExpiredError('Token Google kedaluwarsa. Silakan Sign in with Google ulang.');
+  if (options?.webAppUrl && isValidAppsScriptWebAppUrl(options.webAppUrl)) {
+    return uploadPhotoViaAppsScript(options.webAppUrl, mimeType, base64, safeName);
   }
-  const uploadData = await uploadRes.json().catch(() => ({}));
-  if (!uploadRes.ok) {
-    if (uploadRes.status === 403) {
-      throw new Error(
-        'Izin simpan foto ke Google Drive belum aktif. Putuskan sesi Google lalu Sign in with Google ulang.'
-      );
+
+  let folderId: string | undefined;
+  try {
+    folderId = await ensureDrivePhotoFolder(accessToken);
+  } catch (err) {
+    if (err instanceof GoogleAuthExpiredError || err instanceof GoogleDrivePermissionError) {
+      throw err;
     }
-    throw new Error(uploadData?.error?.message || `Gagal mengunggah foto ke Google Drive (${uploadRes.status}).`);
+    // If folder creation/lookup hits non-auth issue, fall back to uploading directly to My Drive root
+    folderId = undefined;
+  }
+
+  let uploadRes = await performDriveMultipartUpload(
+    accessToken,
+    safeName,
+    mimeType,
+    base64,
+    folderId
+  );
+  let uploadData = await uploadRes.json().catch(() => ({}));
+
+  // If upload with parent folder failed (e.g. manually-created "Tracking" folder not writable under drive.file scope),
+  // create an app-managed "Tracking" folder (when drive.file scope is active) or fall back to My Drive root.
+  if (!uploadRes.ok && folderId) {
+    const firstClassified = classifyDriveError(
+      uploadRes.status,
+      uploadData,
+      `Gagal mengunggah foto ke Google Drive (${uploadRes.status}).`
+    );
+    if (!(firstClassified instanceof GoogleAuthExpiredError)) {
+      const canFallbackFolder =
+        !(firstClassified instanceof GoogleDrivePermissionError) ||
+        (await tokenHasDriveFileScope(accessToken));
+
+      if (canFallbackFolder) {
+        cachedPhotoFolderId = null;
+        let retryRes: Response | null = null;
+        try {
+          const freshFolderId = await createDrivePhotoFolder(accessToken);
+          if (freshFolderId && freshFolderId !== folderId) {
+            retryRes = await performDriveMultipartUpload(
+              accessToken,
+              safeName,
+              mimeType,
+              base64,
+              freshFolderId
+            );
+          }
+        } catch {
+          // Fallback to My Drive root below
+        }
+
+        if (!retryRes || !retryRes.ok) {
+          retryRes = await performDriveMultipartUpload(accessToken, safeName, mimeType, base64);
+        }
+
+        if (retryRes && retryRes.ok) {
+          uploadRes = retryRes;
+          uploadData = await retryRes.json().catch(() => ({}));
+        }
+      }
+    }
+  }
+
+  if (!uploadRes.ok) {
+    const classified = classifyDriveError(
+      uploadRes.status,
+      uploadData,
+      `Gagal mengunggah foto ke Google Drive (${uploadRes.status}).`
+    );
+    if (classified instanceof GoogleDriveStorageError) {
+      const diag = await fetchDriveStorageDiagnostic(accessToken);
+      if (diag) {
+        throw new GoogleDriveStorageError(`${classified.message} (${diag})`);
+      }
+    }
+    throw classified;
   }
 
   const fileId: string = uploadData.id;
@@ -452,36 +872,6 @@ export async function uploadPhotoToGoogleDrive(
     viewUrl: `https://drive.google.com/file/d/${fileId}/view`,
     imageUrl: `https://drive.google.com/thumbnail?id=${fileId}&sz=w800`,
   };
-}
-
-async function setPhotoRowHeights(
-  accessToken: string,
-  spreadsheetId: string,
-  sheetId: number,
-  zeroBasedRowIndices: number[],
-  pixelSize = 68
-): Promise<void> {
-  if (zeroBasedRowIndices.length === 0) return;
-  const requests = Array.from(new Set(zeroBasedRowIndices)).map((idx) => ({
-    updateDimensionProperties: {
-      range: {
-        sheetId,
-        dimension: 'ROWS',
-        startIndex: idx,
-        endIndex: idx + 1,
-      },
-      properties: { pixelSize },
-      fields: 'pixelSize',
-    },
-  }));
-  await googleFetch(
-    `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(spreadsheetId)}:batchUpdate`,
-    accessToken,
-    {
-      method: 'POST',
-      body: JSON.stringify({ requests }),
-    }
-  ).catch(() => {});
 }
 
 export const JADWAL_HEADERS = [
@@ -812,6 +1202,7 @@ export async function createLogisticsTemplateSpreadsheet(
         sheets: [
           { properties: { title: 'Trip' } },
           { properties: { title: 'Surat_Jalan' } },
+          { properties: { title: 'Daftar_Unit' } },
           { properties: { title: 'Master_Dealer' } },
           { properties: { title: 'Master_Driver' } },
         ],
@@ -860,6 +1251,10 @@ export async function createLogisticsTemplateSpreadsheet(
           values: buildSuratJalanRowsFromTrips(allTrips),
         },
         {
+          range: `${quoteSheetName('Daftar_Unit')}!A1`,
+          values: buildUnitRowsFromTrips(allTrips),
+        },
+        {
           range: `${quoteSheetName('Master_Dealer')}!A1`,
           values: buildMasterDealerRowsFromTrips(allTrips),
         },
@@ -877,7 +1272,7 @@ export async function createLogisticsTemplateSpreadsheet(
     webViewLink,
     jadwalSheet: 'Trip',
     suratJalanSheet: 'Surat_Jalan',
-    unitSheet: '',
+    unitSheet: 'Daftar_Unit',
     logSheet: '',
     driverSheet: 'Master_Driver',
     dealerSheet: 'Master_Dealer',
@@ -886,6 +1281,71 @@ export async function createLogisticsTemplateSpreadsheet(
       minute: '2-digit',
     }) + ' WIB',
   };
+}
+
+export async function addDaftarUnitTabToSpreadsheet(
+  accessToken: string,
+  spreadsheetId: string,
+  tripsSource?: DeliveryTrip[] | Record<WarehouseId, DeliveryTrip>
+): Promise<{ tabTitle: string; unitCount: number }> {
+  const meta = await getSpreadsheetMetadata(accessToken, spreadsheetId);
+  const existingUnit = meta.sheets.find((s) =>
+    ['daftar_unit', 'detail_unit', 'unit_motor', 'data_unit', 'rincian_unit'].some((k) =>
+      s.title.toLowerCase().includes(k)
+    )
+  );
+  const targetTitle = existingUnit ? existingUnit.title : 'Daftar_Unit';
+
+  if (!existingUnit) {
+    await googleFetch(
+      `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(spreadsheetId)}:batchUpdate`,
+      accessToken,
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          requests: [
+            {
+              addSheet: {
+                properties: { title: targetTitle },
+              },
+            },
+          ],
+        }),
+      }
+    );
+  }
+
+  const existingValues = existingUnit
+    ? await readSheetValues(accessToken, spreadsheetId, targetTitle).catch(() => [] as string[][])
+    : [];
+
+  let writtenCount = 0;
+  if (!existingUnit || existingValues.length === 0) {
+    const unitRows = tripsSource
+      ? buildUnitRowsFromTrips(normalizeTripsList(tripsSource))
+      : [UNIT_HEADERS];
+    writtenCount = Math.max(0, unitRows.length - 1);
+    await googleFetch(
+      `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(
+        spreadsheetId
+      )}/values:batchUpdate`,
+      accessToken,
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          valueInputOption: 'USER_ENTERED',
+          data: [
+            {
+              range: `${quoteSheetName(targetTitle)}!A1`,
+              values: unitRows,
+            },
+          ],
+        }),
+      }
+    );
+  }
+
+  return { tabTitle: targetTitle, unitCount: writtenCount };
 }
 
 export async function addMasterDriverTabToSpreadsheet(
@@ -1318,7 +1778,6 @@ export async function exportTripsToSheet(
     await googleFetch(clearUnitUrl, accessToken, { method: 'POST', body: '{}' });
   }
 
-  const jadwalRowsToWrite = dataPayload[0].values;
   const batchUrl = `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(
     config.spreadsheetId
   )}/values:batchUpdate`;
@@ -1329,20 +1788,33 @@ export async function exportTripsToSheet(
       data: dataPayload,
     }),
   });
+}
 
-  const idxFotoCO = JADWAL_HEADERS.indexOf('Foto_CheckOut');
-  const idxFotoST = JADWAL_HEADERS.indexOf('Foto_Serah_Terima');
-  const photoRowIndices: number[] = [];
-  jadwalRowsToWrite.forEach((r, idx) => {
-    if (idx === 0) return;
-    if ((idxFotoCO !== -1 && r[idxFotoCO]) || (idxFotoST !== -1 && r[idxFotoST])) {
-      photoRowIndices.push(idx);
-    }
-  });
-  const jadwalTabInfo = meta?.sheets.find((s) => s.title === config.jadwalSheet);
-  if (photoRowIndices.length > 0 && jadwalTabInfo) {
-    await setPhotoRowHeights(accessToken, config.spreadsheetId, jadwalTabInfo.sheetId, photoRowIndices, 68);
+export const UNIT_TAB_KEYWORDS = [
+  'daftar_unit',
+  'daftar unit',
+  'detail_unit',
+  'detail unit',
+  'unit_motor',
+  'unit motor',
+  'data_unit',
+  'data unit',
+  'rincian_unit',
+  'rincian unit',
+  'unit',
+  'motor',
+  'mesin',
+  'rangka',
+];
+
+export function findUnitTabTitle(titles: string[], excludeTitles: string[] = []): string {
+  const excluded = new Set(excludeTitles.filter(Boolean).map((t) => t.toLowerCase()));
+  const candidates = titles.filter((t) => !excluded.has(t.toLowerCase()));
+  for (const kw of UNIT_TAB_KEYWORDS) {
+    const match = candidates.find((t) => t.toLowerCase().includes(kw));
+    if (match) return match;
   }
+  return '';
 }
 
 function normalizeHeader(h: string): string {
@@ -1787,13 +2259,149 @@ export function parseSheetsToTrips(
     );
   }
 
+  const normalizeSjKey = (raw: string) => raw.trim().toLowerCase();
+  const compactSjKey = (raw: string) => raw.toLowerCase().replace(/[^a-z0-9]/g, '');
+
+  const unitsBySJ = new Map<string, MotorcycleUnit[]>();
+  const unitsByCompactSJ = new Map<string, MotorcycleUnit[]>();
+  const appendUnitToSJ = (sjRaw: string, unit: MotorcycleUnit) => {
+    const key = normalizeSjKey(sjRaw);
+    const cKey = compactSjKey(sjRaw);
+    if (!key) return;
+
+    const existingList = unitsBySJ.get(key) || [];
+    const isDuplicate = existingList.some(
+      (u) =>
+        (unit.engineNumber &&
+          unit.engineNumber !== '-' &&
+          u.engineNumber.toLowerCase() === unit.engineNumber.toLowerCase()) ||
+        (unit.frameNumber &&
+          unit.frameNumber !== '-' &&
+          u.frameNumber.toLowerCase() === unit.frameNumber.toLowerCase())
+    );
+    if (isDuplicate) return;
+
+    existingList.push(unit);
+    unitsBySJ.set(key, existingList);
+
+    if (cKey) {
+      const compactList = unitsByCompactSJ.get(cKey) || [];
+      compactList.push(unit);
+      unitsByCompactSJ.set(cKey, compactList);
+    }
+  };
+
+  const parseUnitRowsIntoMap = (sourceRows: string[][], idPrefix: string) => {
+    if (!sourceRows || sourceRows.length < 2) return;
+    const uHeaders = sourceRows[0].map(normalizeHeader);
+    const uCol = (...candidates: string[]) => findColIndex(uHeaders, ...candidates);
+    const uSJ = uCol(
+      'no_surat_jalan',
+      'surat_jalan',
+      'suratjalan',
+      'no_sj',
+      'sj',
+      'no_do',
+      'do'
+    );
+    const uCode = uCol(
+      'kode_motor',
+      'motor_code',
+      'kode_unit',
+      'kode_tipe',
+      'type_code',
+      'item_code',
+      'sku'
+    );
+    const uDesc = uCol(
+      'tipe_motor',
+      'type_motor',
+      'model_motor',
+      'nama_motor',
+      'nama_unit',
+      'unit_motor',
+      'deskripsi',
+      'description',
+      'model',
+      'varian'
+    );
+    const uColor = uCol('warna', 'color', 'colour');
+    const uEngine = uCol(
+      'no_mesin',
+      'nomor_mesin',
+      'nomer_mesin',
+      'engine_number',
+      'engine_no',
+      'sn_mesin',
+      'engine',
+      'mesin'
+    );
+    const uFrame = uCol(
+      'no_rangka',
+      'nomor_rangka',
+      'nomer_rangka',
+      'frame_number',
+      'frame_no',
+      'frame',
+      'rangka',
+      'vin'
+    );
+    const uStatus = uCol('status_unit', 'status');
+
+    if (
+      uSJ === -1 ||
+      (uEngine === -1 && uFrame === -1 && uCode === -1 && uDesc === -1)
+    ) {
+      return;
+    }
+
+    let lastSeenSJ = '';
+    sourceRows.slice(1).forEach((row, rIdx) => {
+      const rawSJ = (row[uSJ] || '').trim();
+      const codeVal = uCode !== -1 ? (row[uCode] || '').trim() : '';
+      const descVal = uDesc !== -1 ? (row[uDesc] || '').trim() : '';
+      const colorVal = uColor !== -1 ? (row[uColor] || '').trim() : '';
+      const engineVal = uEngine !== -1 ? (row[uEngine] || '').trim() : '';
+      const frameVal = uFrame !== -1 ? (row[uFrame] || '').trim() : '';
+
+      const hasUnitInfo = Boolean(engineVal || frameVal || codeVal || descVal);
+      if (!rawSJ && !hasUnitInfo) {
+        lastSeenSJ = '';
+        return;
+      }
+
+      const sj = rawSJ || lastSeenSJ;
+      if (!sj) return;
+      lastSeenSJ = sj;
+      if (!hasUnitInfo) return;
+
+      const statusRaw = uStatus !== -1 ? (row[uStatus] || '').toLowerCase() : '';
+      const unitStatus: MotorcycleUnit['status'] =
+        statusRaw.includes('terima') || statusRaw.includes('received')
+          ? 'received'
+          : statusRaw.includes('periksa') || statusRaw.includes('inspected')
+          ? 'inspected'
+          : 'loaded';
+
+      appendUnitToSJ(sj, {
+        id: `${idPrefix}-${sj}-${rIdx + 1}`,
+        motorCode: codeVal || '-',
+        description: descVal || '-',
+        color: colorVal || '-',
+        engineNumber: engineVal || '-',
+        frameNumber: frameVal || '-',
+        status: unitStatus,
+      });
+    });
+  };
+
   // Parse optional Surat Jalan sheet metadata keyed by No_Surat_Jalan
   const sjMetaMap = new Map<string, SuratJalanRowMeta>();
   let sjSheetHasCheckoutCols = false;
   if (options?.suratJalanRows && options.suratJalanRows.length > 1) {
     const sjHeaders = options.suratJalanRows[0].map(normalizeHeader);
     const sjCol = (...candidates: string[]) => findColIndex(sjHeaders, ...candidates);
-    const sSJ = sjCol('no_surat_jalan', 'surat_jalan', 'no_sj', 'no_do');
+    const sSJ = sjCol('no_surat_jalan', 'surat_jalan', 'suratjalan', 'no_sj', 'no_do');
     const sSJDate = sjCol('tgl_surat_jalan', 'tanggal_surat_jalan', 'tgl_sj');
     const sSO = sjCol('no_sales_order', 'sales_order', 'no_so');
     const sSODate = sjCol('tgl_sales_order', 'tgl_so');
@@ -1826,63 +2434,61 @@ export function parseSheetsToTrips(
         const key = (row[sSJ] || '').trim().toLowerCase();
         if (!key) return;
         const parsedQty = sQty !== -1 ? parseInt(row[sQty] || '', 10) : NaN;
-        sjMetaMap.set(key, {
-          tglSuratJalan: sSJDate !== -1 ? row[sSJDate]?.trim() || undefined : undefined,
-          noSalesOrder: sSO !== -1 ? row[sSO]?.trim() || undefined : undefined,
-          tglSalesOrder: sSODate !== -1 ? row[sSODate]?.trim() || undefined : undefined,
-          qtyUnit: !Number.isNaN(parsedQty) ? parsedQty : undefined,
-          status:
-            sStatus !== -1 && row[sStatus]?.trim()
-              ? mapStatusFromSheet(row[sStatus])
-              : undefined,
-          tglCheckOut: sTglCheckout !== -1 ? row[sTglCheckout]?.trim() || undefined : undefined,
-          waktuCheckOut:
-            sWaktuCheckout !== -1 ? row[sWaktuCheckout]?.trim() || undefined : undefined,
-          tglTerima: sTglTerima !== -1 ? row[sTglTerima]?.trim() || undefined : undefined,
-          waktuTerima: sWaktuTerima !== -1 ? row[sWaktuTerima]?.trim() || undefined : undefined,
-          leadTime: sLeadTime !== -1 ? row[sLeadTime]?.trim() || undefined : undefined,
-        });
+        if (!sjMetaMap.has(key)) {
+          sjMetaMap.set(key, {
+            tglSuratJalan: sSJDate !== -1 ? row[sSJDate]?.trim() || undefined : undefined,
+            noSalesOrder: sSO !== -1 ? row[sSO]?.trim() || undefined : undefined,
+            tglSalesOrder: sSODate !== -1 ? row[sSODate]?.trim() || undefined : undefined,
+            qtyUnit: !Number.isNaN(parsedQty) ? parsedQty : undefined,
+            status:
+              sStatus !== -1 && row[sStatus]?.trim()
+                ? mapStatusFromSheet(row[sStatus])
+                : undefined,
+            tglCheckOut: sTglCheckout !== -1 ? row[sTglCheckout]?.trim() || undefined : undefined,
+            waktuCheckOut:
+              sWaktuCheckout !== -1 ? row[sWaktuCheckout]?.trim() || undefined : undefined,
+            tglTerima: sTglTerima !== -1 ? row[sTglTerima]?.trim() || undefined : undefined,
+            waktuTerima: sWaktuTerima !== -1 ? row[sWaktuTerima]?.trim() || undefined : undefined,
+            leadTime: sLeadTime !== -1 ? row[sLeadTime]?.trim() || undefined : undefined,
+          });
+        }
       });
     }
   }
 
-  // Group units strictly by No_Surat_Jalan from Daftar_Unit tab
-  const unitsBySJ = new Map<string, MotorcycleUnit[]>();
-  if (unitRows && unitRows.length > 1) {
-    const uHeaders = unitRows[0].map(normalizeHeader);
-    const uCol = (...candidates: string[]) => findColIndex(uHeaders, ...candidates);
-    const uSJ = uCol('no_surat_jalan', 'surat_jalan', 'no_do');
-    const uCode = uCol('kode_motor', 'motor_code');
-    const uDesc = uCol('tipe_motor', 'deskripsi', 'description', 'nama_motor');
-    const uColor = uCol('warna', 'color');
-    const uEngine = uCol('no_mesin', 'engine');
-    const uFrame = uCol('no_rangka', 'frame');
-    const uStatus = uCol('status_unit', 'status');
-
-    unitRows.slice(1).forEach((row, rIdx) => {
-      const sj = uSJ !== -1 ? (row[uSJ] || '').trim() : '';
-      if (!sj) return;
-      const statusRaw = uStatus !== -1 ? (row[uStatus] || '').toLowerCase() : '';
-      const unitStatus: MotorcycleUnit['status'] =
-        statusRaw.includes('terima') || statusRaw.includes('received')
-          ? 'received'
-          : statusRaw.includes('periksa') || statusRaw.includes('inspected')
-          ? 'inspected'
-          : 'loaded';
-
-      const list = unitsBySJ.get(sj) || [];
-      list.push({
-        id: `gs-unit-${sj}-${rIdx + 1}`,
-        motorCode: (uCode !== -1 ? row[uCode]?.trim() : '') || '-',
-        description: (uDesc !== -1 ? row[uDesc]?.trim() : '') || '-',
-        color: (uColor !== -1 ? row[uColor]?.trim() : '') || '-',
-        engineNumber: (uEngine !== -1 ? row[uEngine]?.trim() : '') || '-',
-        frameNumber: (uFrame !== -1 ? row[uFrame]?.trim() : '') || '-',
-        status: unitStatus,
-      });
-      unitsBySJ.set(sj, list);
-    });
+  // Group units from Daftar_Unit tab, and also check Surat_Jalan / Trip tabs for embedded unit columns
+  parseUnitRowsIntoMap(unitRows, 'gs-unit');
+  if (options?.suratJalanRows && options.suratJalanRows.length > 1) {
+    parseUnitRowsIntoMap(options.suratJalanRows, 'gs-sj-unit');
   }
+  parseUnitRowsIntoMap(jadwalRows, 'gs-trip-unit');
+
+  const idxTripUnitEngine = col(
+    'no_mesin',
+    'nomor_mesin',
+    'nomer_mesin',
+    'engine_number',
+    'engine_no',
+    'sn_mesin'
+  );
+  const idxTripUnitFrame = col(
+    'no_rangka',
+    'nomor_rangka',
+    'nomer_rangka',
+    'frame_number',
+    'frame_no',
+    'vin'
+  );
+  const idxTripUnitCode = col('kode_motor', 'motor_code', 'kode_unit', 'kode_tipe');
+  const idxTripUnitDesc = col(
+    'tipe_motor',
+    'type_motor',
+    'model_motor',
+    'nama_motor',
+    'nama_unit',
+    'deskripsi_unit'
+  );
+  const idxTripUnitColor = col('warna', 'color', 'colour');
 
   const masterDealers = parseMasterDealerRows(options?.dealerRows);
 
@@ -1975,10 +2581,19 @@ export function parseSheetsToTrips(
       ? `trip::${rowTripCodeRaw.toLowerCase()}`
       : `${whId}::${plateKey}`;
 
+    const hasExplicitRowStatus = idxStatus !== -1 && (row[idxStatus] || '').trim() !== '';
+    const sheetStatus = idxStatus !== -1 ? mapStatusFromSheet(row[idxStatus]) : 'pending';
+    const status: DeliveryStatus = hasExplicitRowStatus
+      ? sheetStatus
+      : sjMeta?.status || 'pending';
+
+    const allowSjCheckoutFallback = !hasExplicitRowStatus || status !== 'pending';
     const rowDepDate =
-      (idxDepartureDate !== -1 ? row[idxDepartureDate]?.trim() : '') || sjMeta?.tglCheckOut || '';
+      (idxDepartureDate !== -1 ? row[idxDepartureDate]?.trim() : '') ||
+      (allowSjCheckoutFallback ? sjMeta?.tglCheckOut || '' : '');
     const rowDepTime =
-      (idxDeparture !== -1 ? row[idxDeparture]?.trim() : '') || sjMeta?.waktuCheckOut || '';
+      (idxDeparture !== -1 ? row[idxDeparture]?.trim() : '') ||
+      (allowSjCheckoutFallback ? sjMeta?.waktuCheckOut || '' : '');
     const rowCheckoutPhoto =
       idxPhotoCheckout !== -1 ? extractPhotoUrlFromSheetCell(row[idxPhotoCheckout]) : '';
 
@@ -2040,17 +2655,56 @@ export function parseSheetsToTrips(
       }
     }
 
-    const matchedPrevStop = prevStopList.find(
-      (s) =>
-        (sjNo && s.suratJalanNo === sjNo) ||
-        (dealerName && s.dealerName === dealerName)
+    const sjNormalized = sjNo.trim().toLowerCase();
+    const sjCompact = compactSjKey(sjNo);
+    const matchedPrevStop = prevStopList.find((s) =>
+      sjNormalized && sjNormalized !== '-'
+        ? (s.suratJalanNo || '').trim().toLowerCase() === sjNormalized
+        : Boolean(dealerName && s.dealerName === dealerName)
     );
 
     const parsedQty = idxQty !== -1 ? parseInt(row[idxQty] || '', 10) : NaN;
-    const sheetStatus = idxStatus !== -1 ? mapStatusFromSheet(row[idxStatus]) : 'pending';
-    const status: DeliveryStatus =
-      sheetStatus === 'pending' && sjMeta?.status ? sjMeta.status : sheetStatus;
-    const units: MotorcycleUnit[] = sjNo ? unitsBySJ.get(sjNo) || [] : [];
+    let units: MotorcycleUnit[] = sjNormalized
+      ? unitsBySJ.get(sjNormalized) || (sjCompact ? unitsByCompactSJ.get(sjCompact) || [] : [])
+      : [];
+
+    // Also split multi-line / semicolon-separated engine numbers if entered on a single Trip row cell
+    const hasInlineTripUnitCols =
+      idxTripUnitEngine !== -1 ||
+      idxTripUnitFrame !== -1 ||
+      idxTripUnitCode !== -1 ||
+      idxTripUnitDesc !== -1;
+    if (units.length <= 1 && hasInlineTripUnitCols) {
+      const rawEngineCell = idxTripUnitEngine !== -1 ? (row[idxTripUnitEngine] || '').trim() : '';
+      const rawFrameCell = idxTripUnitFrame !== -1 ? (row[idxTripUnitFrame] || '').trim() : '';
+      const rawCodeCell = idxTripUnitCode !== -1 ? (row[idxTripUnitCode] || '').trim() : '';
+      const rawDescCell = idxTripUnitDesc !== -1 ? (row[idxTripUnitDesc] || '').trim() : '';
+      const rawColorCell = idxTripUnitColor !== -1 ? (row[idxTripUnitColor] || '').trim() : '';
+
+      const splitMulti = (val: string) =>
+        val
+          .split(/[\n;]+/)
+          .map((s) => s.trim())
+          .filter(Boolean);
+      const engines = splitMulti(rawEngineCell);
+      const frames = splitMulti(rawFrameCell);
+      const codes = splitMulti(rawCodeCell);
+      const descs = splitMulti(rawDescCell);
+      const colors = splitMulti(rawColorCell);
+      const multiLen = Math.max(engines.length, frames.length, codes.length, descs.length);
+      if (multiLen > 1) {
+        units = Array.from({ length: multiLen }, (_, uIdx) => ({
+          id: `gs-trip-multi-${sjNo || rIdx}-${uIdx + 1}`,
+          motorCode: codes[uIdx] || codes[0] || '-',
+          description: descs[uIdx] || descs[0] || '-',
+          color: colors[uIdx] || colors[0] || '-',
+          engineNumber: engines[uIdx] || '-',
+          frameNumber: frames[uIdx] || '-',
+          status: status === 'completed' ? ('received' as const) : ('loaded' as const),
+        }));
+      }
+    }
+
     const qtyUnit =
       !Number.isNaN(parsedQty) && parsedQty >= 0
         ? parsedQty
@@ -2077,6 +2731,14 @@ export function parseSheetsToTrips(
       : whConfig.coordinates;
 
     const groupStops = stopsByGroup.get(groupKey)!;
+    if (
+      hasInlineTripUnitCols &&
+      sjNormalized &&
+      sjNormalized !== '-' &&
+      groupStops.some((s) => s.suratJalanNo.trim().toLowerCase() === sjNormalized)
+    ) {
+      return;
+    }
     const orderVal =
       (idxOrder !== -1 ? parseInt(row[idxOrder] || '', 10) : NaN) ||
       groupStops.length + 1;
@@ -2127,47 +2789,86 @@ export function parseSheetsToTrips(
       ? rawSheetEta
       : computeEtaTime(rowDepTime, masterDealer?.standardTravelTime) || '-';
 
+    const prevConf = matchedPrevStop?.confirmation;
+    const sheetReceiveDateChanged =
+      Boolean(receiveDateVal) && prevConf?.confirmedIsoDate !== receiveDateVal;
+    const sheetActionTimeChanged =
+      Boolean(actionTimeVal) && prevConf?.confirmedTime !== actionTimeVal;
+    const resolvedCapturedAt =
+      `${receiveDateVal} ${actionTimeVal}`.trim() ||
+      (idxReceiveDate === -1 && idxActionTime === -1 ? prevConf?.gpsTag?.capturedAt : '') ||
+      '-';
+
+    const prevGps = prevConf?.gpsTag;
+    const sameHandoverCoords =
+      Boolean(handoverCoordPair) &&
+      Boolean(prevGps) &&
+      Math.abs(prevGps!.latitude - handoverCoordPair![0]) < 0.0005 &&
+      Math.abs(prevGps!.longitude - handoverCoordPair![1]) < 0.0005;
+
     const confirmationObj: HandoverConfirmation | undefined =
-      status === 'completed' && (matchedPrevStop?.confirmation || hasSheetHandoverData)
+      status === 'completed' && (prevConf || hasSheetHandoverData)
         ? {
             timestamp:
-              matchedPrevStop?.confirmation?.timestamp ||
-              (receiveDateVal ? `${receiveDateVal}T00:00:00` : new Date().toISOString()),
+              !sheetReceiveDateChanged && !sheetActionTimeChanged && prevConf?.timestamp
+                ? prevConf.timestamp
+                : receiveDateVal
+                ? `${receiveDateVal}T00:00:00`
+                : new Date().toISOString(),
             confirmedDate:
-              matchedPrevStop?.confirmation?.confirmedDate || receiveDateVal || '-',
+              receiveDateVal ||
+              (idxReceiveDate === -1 ? prevConf?.confirmedDate : '') ||
+              '-',
             confirmedIsoDate:
-              receiveDateVal || matchedPrevStop?.confirmation?.confirmedIsoDate || undefined,
+              receiveDateVal ||
+              (idxReceiveDate === -1 ? prevConf?.confirmedIsoDate : undefined),
             confirmedTime:
-              actionTimeVal || matchedPrevStop?.confirmation?.confirmedTime || '-',
+              actionTimeVal ||
+              (idxActionTime === -1 ? prevConf?.confirmedTime : '') ||
+              '-',
             recipientName:
-              recipientNameVal || matchedPrevStop?.confirmation?.recipientName || '-',
+              idxRecipientName !== -1
+                ? recipientNameVal || '-'
+                : prevConf?.recipientName || '-',
             recipientRole:
-              recipientRoleVal || matchedPrevStop?.confirmation?.recipientRole || '-',
-            notes: notesVal || matchedPrevStop?.confirmation?.notes || '-',
+              idxRecipientRole !== -1
+                ? recipientRoleVal || '-'
+                : prevConf?.recipientRole || '-',
+            notes: idxNotes !== -1 ? notesVal || '-' : prevConf?.notes || '-',
             photoEvidenceUrl:
-              handoverPhotoVal || matchedPrevStop?.confirmation?.photoEvidenceUrl || '',
+              idxPhotoHandover !== -1
+                ? handoverPhotoVal
+                : prevConf?.photoEvidenceUrl || '',
             gpsTag: handoverCoordPair
               ? {
                   latitude: handoverCoordPair[0],
                   longitude: handoverCoordPair[1],
-                  accuracyMeters: matchedPrevStop?.confirmation?.gpsTag?.accuracyMeters ?? 10,
+                  accuracyMeters: sameHandoverCoords ? prevGps!.accuracyMeters : 10,
                   addressName:
-                    matchedPrevStop?.confirmation?.gpsTag?.addressName ||
-                    effectiveDealerAddress ||
+                    (sameHandoverCoords && prevGps?.addressName) ||
+                    (effectiveDealerAddress && effectiveDealerAddress !== '-'
+                      ? effectiveDealerAddress
+                      : '') ||
                     `(${handoverCoordPair[0]}, ${handoverCoordPair[1]})`,
-                  capturedAt:
-                    matchedPrevStop?.confirmation?.gpsTag?.capturedAt ||
-                    `${receiveDateVal} ${actionTimeVal}`.trim() ||
-                    '-',
+                  capturedAt: resolvedCapturedAt,
                 }
-              : matchedPrevStop?.confirmation?.gpsTag || {
+              : idxHandoverCoord === -1 && prevGps
+              ? {
+                  ...prevGps,
+                  addressName:
+                    effectiveDealerAddress && effectiveDealerAddress !== '-'
+                      ? effectiveDealerAddress
+                      : prevGps.addressName,
+                  capturedAt: resolvedCapturedAt,
+                }
+              : {
                   latitude: coords[0],
                   longitude: coords[1],
                   accuracyMeters: 15,
                   addressName: effectiveDealerAddress || '-',
-                  capturedAt: `${receiveDateVal} ${actionTimeVal}`.trim() || '-',
+                  capturedAt: resolvedCapturedAt,
                 },
-            signatureDataUrl: matchedPrevStop?.confirmation?.signatureDataUrl,
+            signatureDataUrl: prevConf?.signatureDataUrl,
           }
         : undefined;
 
@@ -2257,9 +2958,12 @@ export function parseSheetsToTrips(
       ? hasActualCheckoutCols || hasActiveOrDoneStops
       : hasSheetDepartureTime || hasActiveOrDoneStops;
 
-    const effectiveDepartureTime = isDeparted ? departureTime : '-';
+    const effectiveDepartureTime = hasSheetDepartureTime ? departureTime : '-';
     const effectiveDepartureDate = isDeparted ? meta.departureDate || '' : '';
 
+    const hasSheetCheckoutCoordCols =
+      idxKoordinatCheckout !== -1 ||
+      (idxLatCheckout !== -1 && idxLngCheckout !== -1);
     const latC = checkoutPair
       ? checkoutPair[0]
       : meta.latCheckout
@@ -2289,7 +2993,11 @@ export function parseSheetsToTrips(
             ? `${effectiveDepartureDate} ${effectiveDepartureTime}`
             : effectiveDepartureTime) || '-',
       };
-    } else if (isDeparted && matchedPrevTrip?.originDepo?.checkoutLocation) {
+    } else if (
+      isDeparted &&
+      !hasSheetCheckoutCoordCols &&
+      matchedPrevTrip?.originDepo?.checkoutLocation
+    ) {
       resolvedCheckoutLocation = matchedPrevTrip.originDepo.checkoutLocation;
     }
 
@@ -2319,7 +3027,9 @@ export function parseSheetsToTrips(
         status: isDeparted ? 'departed' : 'pending',
         checkoutLocation: resolvedCheckoutLocation,
         checkoutPhotoUrl: isDeparted
-          ? meta.checkoutPhotoUrl || matchedPrevTrip?.originDepo?.checkoutPhotoUrl
+          ? idxPhotoCheckout !== -1
+            ? meta.checkoutPhotoUrl || undefined
+            : matchedPrevTrip?.originDepo?.checkoutPhotoUrl
           : undefined,
       },
       actualLoad: totalLoad,
@@ -3543,10 +4253,12 @@ export async function updateStopStatusAndLogInSheet(
   logAppended: boolean;
   resolvedSuratJalanSheet?: string;
   uploadedPhotoUrl?: string;
+  photoUploadWarning?: string;
 }> {
   let statusUpdated = false;
   let sharedMeta: SpreadsheetMetadata | undefined;
   let uploadedPhoto: { fileId: string; viewUrl: string; imageUrl: string } | null = null;
+  let photoUploadWarning: string | undefined;
 
   const receiveDate = extractReceiveDate(confirmation);
   const receiveTime = confirmation.confirmedTime;
@@ -3561,13 +4273,25 @@ export async function updateStopStatusAndLogInSheet(
 
   // Upload handover photo to Google Drive first if provided
   if (confirmation.photoEvidenceUrl) {
-    const safeTime = receiveTime.replace(/[:\s]+/g, '-');
-    const safeSJ = (dealerStop.suratJalanNo || dealerStop.dealerCode || 'SJ').replace(/[^a-zA-Z0-9_-]+/g, '_');
-    uploadedPhoto = await uploadPhotoToGoogleDrive(
-      accessToken,
-      confirmation.photoEvidenceUrl,
-      `SerahTerima_${safeSJ}_${receiveDate}_${safeTime}.jpg`
-    );
+    try {
+      const safeTime = receiveTime.replace(/[:\s]+/g, '-');
+      const safeSJ = (dealerStop.suratJalanNo || dealerStop.dealerCode || 'SJ').replace(
+        /[^a-zA-Z0-9_-]+/g,
+        '_'
+      );
+      uploadedPhoto = await uploadPhotoToGoogleDrive(
+        accessToken,
+        confirmation.photoEvidenceUrl,
+        `SerahTerima_${safeSJ}_${receiveDate}_${safeTime}.jpg`,
+        { webAppUrl: config.photoUploadWebAppUrl }
+      );
+    } catch (err) {
+      if (err instanceof GoogleAuthExpiredError || err instanceof GoogleDrivePermissionError) {
+        throw err;
+      }
+      photoUploadWarning =
+        err instanceof Error ? err.message : 'Foto gagal diunggah ke Google Drive.';
+    }
   }
 
   // 1. Align merged Trip columns & write all handover + photo fields into Trip sheet
@@ -3719,17 +4443,6 @@ export async function updateStopStatusAndLogInSheet(
             }
           );
 
-          const tabInfo = sharedMeta?.sheets.find((s) => s.title === config.jadwalSheet);
-          if (handoverPhotoCell && tabInfo) {
-            await setPhotoRowHeights(
-              accessToken,
-              config.spreadsheetId,
-              tabInfo.sheetId,
-              [targetRowIdx],
-              68
-            );
-          }
-
           statusUpdated = true;
         }
       }
@@ -3767,6 +4480,7 @@ export async function updateStopStatusAndLogInSheet(
     logAppended: false,
     resolvedSuratJalanSheet: resolvedSJTitle,
     uploadedPhotoUrl: uploadedPhoto?.imageUrl,
+    photoUploadWarning,
   };
 }
 
@@ -3799,10 +4513,11 @@ export async function updateWarehouseCheckoutInSheet(
       uploadedPhoto = await uploadPhotoToGoogleDrive(
         accessToken,
         checkoutPhotoUrl,
-        `CheckOut_${safePlate}_${departureDate}_${safeTime}.jpg`
+        `CheckOut_${safePlate}_${departureDate}_${safeTime}.jpg`,
+        { webAppUrl: config.photoUploadWebAppUrl }
       );
     } catch (err) {
-      if (err instanceof GoogleAuthExpiredError) {
+      if (err instanceof GoogleAuthExpiredError || err instanceof GoogleDrivePermissionError) {
         throw err;
       }
       photoUploadWarning =
@@ -4136,7 +4851,6 @@ export async function updateWarehouseCheckoutInSheet(
     ? buildSheetPhotoCellValue(uploadedPhoto.viewUrl, uploadedPhoto.imageUrl, resolvedMeta?.locale)
     : '';
   const updates: { range: string; values: string[][] }[] = [];
-  const photoRowIndices: number[] = [];
 
   matchedIndices.forEach((i) => {
     const r = rows[i];
@@ -4174,7 +4888,6 @@ export async function updateWarehouseCheckoutInSheet(
         )}${sheetRowNum}`,
         values: [[checkoutPhotoCell]],
       });
-      photoRowIndices.push(i);
     }
 
     if (idxEta !== -1 && idxDeparture !== -1) {
@@ -4276,17 +4989,6 @@ export async function updateWarehouseCheckoutInSheet(
         }),
       }
     );
-
-    const jadwalTabInfo = resolvedMeta?.sheets.find((s) => s.title === config.jadwalSheet);
-    if (photoRowIndices.length > 0 && jadwalTabInfo) {
-      await setPhotoRowHeights(
-        accessToken,
-        config.spreadsheetId,
-        jadwalTabInfo.sheetId,
-        photoRowIndices,
-        68
-      ).catch(() => {});
-    }
   }
 
   let resolvedSJTitle: string | undefined;

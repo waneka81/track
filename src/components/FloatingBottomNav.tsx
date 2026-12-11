@@ -85,9 +85,9 @@ export const FloatingBottomNav: React.FC<FloatingBottomNavProps> = ({
     <nav
       role="navigation"
       aria-label="Navigasi Menu Bawah"
-      className="shrink-0 w-full bg-white rounded-t-2xl sm:rounded-none border-t border-slate-200/80 z-[1000] select-none shadow-[0_-4px_20px_rgba(15,23,42,0.06)]"
+      className="shrink-0 w-full glass-bottom-nav rounded-t-2xl sm:rounded-none z-[1000] select-none"
     >
-      <div className={`w-full max-w-6xl mx-auto grid ${gridColsClass} h-16 px-1.5 sm:px-6`}>
+      <div className={`w-full max-w-6xl mx-auto grid ${gridColsClass} h-16 px-1.5 sm:px-6 gap-1`}>
         {navItems.map((item) => {
           const Icon = item.icon;
           const active = item.isActive;
@@ -97,23 +97,23 @@ export const FloatingBottomNav: React.FC<FloatingBottomNavProps> = ({
               key={item.id}
               type="button"
               onClick={() => onNavigate(item.id)}
-              className={`relative flex flex-col items-center justify-center gap-1 min-h-[48px] my-1 rounded-2xl cursor-pointer transition-colors ${
+              className={`relative flex flex-col items-center justify-center gap-1 min-h-[48px] my-1.5 rounded-2xl cursor-pointer transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#B91C24] ${
                 active
-                  ? 'bg-red-50/75 text-[#B91C24]'
-                  : 'text-slate-500 hover:text-slate-800 hover:bg-slate-50'
+                  ? 'bg-[#B91C24]/10 border border-[#B91C24]/20 text-[#B91C24] shadow-[inset_0_1px_0_rgba(255,255,255,0.85)]'
+                  : 'border border-transparent text-slate-500 hover:text-slate-900 hover:bg-white/60'
               }`}
               title={`Buka Menu ${item.label}`}
             >
               <span
-                className={`absolute top-0 h-[3px] w-10 rounded-b-full transition-opacity duration-150 ${
+                className={`absolute top-0 h-[3px] w-9 rounded-b-full transition-opacity duration-150 ${
                   active ? 'bg-[#B91C24] opacity-100' : 'opacity-0'
                 }`}
               />
               <Icon
-                className={`w-[22px] h-[22px] transition-colors ${
+                className={`w-[21px] h-[21px] transition-colors ${
                   active ? 'text-[#B91C24]' : 'text-slate-500'
                 }`}
-                strokeWidth={active ? 2.2 : 1.8}
+                strokeWidth={active ? 2.25 : 1.8}
               />
               <span
                 className={`text-[11px] leading-none tracking-tight whitespace-nowrap transition-colors ${

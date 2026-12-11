@@ -38,7 +38,7 @@ function buildFlatTruckIcon(plate: string, from: [number, number], to: [number, 
     popupAnchor: [0, -30],
     html: `
       <div class="flex flex-col items-center cursor-pointer pointer-events-auto">
-        <div class="bg-slate-900/95 text-white text-[10px] font-mono font-bold px-2 py-0.5 rounded-md shadow-md border border-white/60 whitespace-nowrap mb-0.5">
+        <div class="bg-slate-900/88 backdrop-blur-md text-white text-[10px] font-mono font-bold px-2 py-0.5 rounded-md shadow-md border border-white/40 whitespace-nowrap mb-0.5">
           ${escapeHtml(plate)}
         </div>
         <svg width="38" height="24" viewBox="0 0 38 24" fill="none" xmlns="http://www.w3.org/2000/svg" style="transform: ${transformCss}; filter: drop-shadow(0 0 1.5px rgba(255,255,255,0.95)) drop-shadow(0 2px 4px rgba(15,23,42,0.35));">
@@ -77,7 +77,6 @@ export const MapView: React.FC<MapViewProps> = ({
     [trip.stops]
   );
 
-  // Initialize Leaflet Map once
   useEffect(() => {
     const container = mapContainerRef.current;
     if (!container) return;
@@ -134,7 +133,6 @@ export const MapView: React.FC<MapViewProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Switch between OpenStreetMap standard and free Satellite imagery
   useEffect(() => {
     const map = mapInstanceRef.current;
     const osm = osmLayerRef.current;
@@ -150,12 +148,10 @@ export const MapView: React.FC<MapViewProps> = ({
     }
   }, [tileMode]);
 
-  // Reset selected stop when switching trips
   useEffect(() => {
     setSelectedStop(null);
   }, [trip.id]);
 
-  // Render markers and OSRM road route whenever trip changes
   useEffect(() => {
     const map = mapInstanceRef.current;
     const routeGroup = routeLayerRef.current;
@@ -168,7 +164,6 @@ export const MapView: React.FC<MapViewProps> = ({
 
     const abortController = new AbortController();
 
-    // 1. Depot Origin Marker (Flat single-color warehouse icon)
     const depoIcon = L.divIcon({
       className: 'custom-leaflet-marker',
       iconSize: [140, 52],
@@ -179,7 +174,7 @@ export const MapView: React.FC<MapViewProps> = ({
           <svg width="30" height="28" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg" style="filter: drop-shadow(0 0 1.5px rgba(255,255,255,0.95)) drop-shadow(0 2px 4px rgba(15,23,42,0.35));">
             <path fill-rule="evenodd" clip-rule="evenodd" d="M12 2L2 8.2V21C2 21.5523 2.44772 22 3 22H7V13H17V22H21C21.5523 22 22 21.5523 22 21V8.2L12 2ZM9 15V17H15V15H9ZM9 19V22H15V19H9Z" fill="#0F172A"/>
           </svg>
-          <div class="mt-0.5 bg-slate-900/90 text-white text-[10px] font-semibold px-2 py-0.5 rounded shadow whitespace-nowrap">
+          <div class="mt-0.5 bg-slate-900/88 backdrop-blur-md text-white text-[10px] font-semibold px-2 py-0.5 rounded shadow border border-white/25 whitespace-nowrap">
             ${escapeHtml(trip.originDepo.name)}
           </div>
         </div>
@@ -200,21 +195,20 @@ export const MapView: React.FC<MapViewProps> = ({
     `);
     depoMarker.addTo(markersGroup);
 
-    // 2. Dealer Stop Markers (Original numbered/check circle markers)
     trip.stops.forEach((stop, index) => {
       const isLastStop = index === trip.stops.length - 1;
-      let markerBg = 'bg-slate-500';
+      let markerBg = 'bg-slate-600';
       let iconSymbol = `${index + 1}`;
       let statusLabel = 'Waiting';
       let statusClass = 'text-amber-700';
 
       if (stop.status === 'completed') {
-        markerBg = 'bg-emerald-600';
+        markerBg = 'bg-emerald-700';
         iconSymbol = '✓';
         statusLabel = 'Selesai';
         statusClass = 'text-emerald-700';
       } else if (stop.status === 'arrived' || stop.status === 'in_transit') {
-        markerBg = 'bg-blue-600 ring-4 ring-blue-300 animate-pulse';
+        markerBg = 'bg-sky-700 ring-4 ring-sky-300/75';
         iconSymbol = `${index + 1}`;
         statusLabel = 'Intransit';
       }
@@ -238,7 +232,7 @@ export const MapView: React.FC<MapViewProps> = ({
             <div class="w-9 h-9 rounded-full ${markerBg} border-2 border-white shadow-xl flex items-center justify-center text-white font-bold text-xs">
               ${escapeHtml(iconSymbol)}
             </div>
-            <div class="mt-1 bg-slate-900/90 text-white text-[10px] font-semibold px-1.5 py-0.5 rounded shadow whitespace-nowrap">
+            <div class="mt-1 bg-slate-900/88 backdrop-blur-md text-white text-[10px] font-semibold px-1.5 py-0.5 rounded shadow border border-white/25 whitespace-nowrap">
               ${escapeHtml(stop.dealerCode)} ${isLastStop ? '🏁' : ''}
             </div>
           </div>
@@ -251,7 +245,7 @@ export const MapView: React.FC<MapViewProps> = ({
       }).bindPopup(`
         <div class="text-xs leading-snug min-w-[175px] text-slate-900">
           <div class="flex items-center justify-between gap-2 mb-1">
-            <span class="text-[11px] font-bold text-blue-600">
+            <span class="text-[11px] font-bold text-sky-700">
               Titik ${index + 1} ${isLastStop ? '(Akhir)' : ''}
             </span>
             <span class="text-[11px] font-semibold ${statusClass}">
@@ -285,15 +279,10 @@ export const MapView: React.FC<MapViewProps> = ({
       stopMarkersMapRef.current[stop.id] = stopMarker;
     });
 
-    // 3. Initial Truck Marker (Flat single-color truck oriented away from warehouse toward dealer)
     const initialTruckPos: [number, number] = activeStop
       ? [
-          Number(
-            ((trip.originDepo.coordinates[0] + activeStop.coordinates[0]) / 2).toFixed(5)
-          ),
-          Number(
-            ((trip.originDepo.coordinates[1] + activeStop.coordinates[1]) / 2).toFixed(5)
-          ),
+          Number(((trip.originDepo.coordinates[0] + activeStop.coordinates[0]) / 2).toFixed(5)),
+          Number(((trip.originDepo.coordinates[1] + activeStop.coordinates[1]) / 2).toFixed(5)),
         ]
       : trip.originDepo.coordinates;
 
@@ -324,7 +313,6 @@ export const MapView: React.FC<MapViewProps> = ({
       truckMarker.addTo(markersGroup);
     }
 
-    // 4. Route Polyline (fallback immediately + OSRM driving route)
     const rawWaypoints: [number, number][] = [
       trip.originDepo.coordinates,
       ...trip.stops.map((s) => s.coordinates),
@@ -346,7 +334,7 @@ export const MapView: React.FC<MapViewProps> = ({
     map.fitBounds(fallbackBounds, { padding: [48, 48] });
 
     const fallbackLine = L.polyline(dedupedWaypoints, {
-      color: '#2563EB',
+      color: '#0284C7',
       weight: 4,
       opacity: 0.65,
       dashArray: '6, 8',
@@ -367,20 +355,18 @@ export const MapView: React.FC<MapViewProps> = ({
         const latLngs: [number, number][] = coords.map(([lng, lat]) => [lat, lng]);
         routeGroup.clearLayers();
 
-        // White casing for contrast on both OSM and Satellite
         L.polyline(latLngs, {
           color: '#FFFFFF',
           weight: 8,
-          opacity: 0.9,
+          opacity: 0.92,
         }).addTo(routeGroup);
 
         const mainPolyline = L.polyline(latLngs, {
-          color: '#2563EB',
+          color: '#0284C7',
           weight: 4.5,
           opacity: 0.95,
         }).addTo(routeGroup);
 
-        // Snap truck marker to closest road point on OSRM path & orient toward next dealer
         if (truckMarker) {
           let bestIdx = Math.floor(latLngs.length / 2);
           let bestDist = Infinity;
@@ -411,7 +397,7 @@ export const MapView: React.FC<MapViewProps> = ({
         map.fitBounds(roadBounds, { padding: [48, 48] });
       })
       .catch(() => {
-        // Keep dashed fallback polyline if OSRM is unreachable
+        // Keep dashed fallback polyline
       });
 
     return () => {
@@ -419,7 +405,6 @@ export const MapView: React.FC<MapViewProps> = ({
     };
   }, [trip, activeStop]);
 
-  // Pan & open popup when a stop is chosen from the right-hand list
   const focusStop = (stop: DealerStop) => {
     setSelectedStop(stop);
     const map = mapInstanceRef.current;
@@ -444,21 +429,21 @@ export const MapView: React.FC<MapViewProps> = ({
 
   return (
     <div className="relative w-full max-w-6xl mx-auto flex-1 min-h-0 h-full flex flex-col md:flex-row overflow-hidden bg-slate-900">
-      {/* Top Floating Control Bar */}
+      {/* Top Floating Frosted Glass Control Bar */}
       <div className="absolute top-3.5 left-3.5 right-3.5 md:right-[25rem] z-[500] flex flex-wrap items-center justify-between gap-2 pointer-events-none">
         <div className="flex items-center gap-2 pointer-events-auto">
           <button
             onClick={onBack}
-            className="flex items-center gap-2 min-h-[40px] px-3.5 py-2 bg-white/95 backdrop-blur shadow-md rounded-xl text-xs font-bold text-slate-800 hover:bg-slate-100 transition-colors cursor-pointer border border-slate-200"
+            className="flex items-center gap-2 min-h-[40px] px-3.5 py-2 bg-white/82 backdrop-blur-xl shadow-lg rounded-xl text-xs font-bold text-slate-800 hover:bg-white transition-colors cursor-pointer border border-white/85"
           >
             <ArrowLeft className="w-4 h-4 text-[#B91C24]" />
             <span>{isPublicMode ? 'Kembali ke Lacak' : 'Kembali'}</span>
           </button>
 
-          <div className="hidden sm:flex items-center gap-2 px-3.5 py-2 bg-slate-900/90 text-white rounded-xl text-xs font-semibold shadow-md border border-slate-700">
-            <Truck className="w-3.5 h-3.5 text-red-400" />
+          <div className="hidden sm:flex items-center gap-2 px-3.5 py-2 bg-slate-900/82 backdrop-blur-xl text-white rounded-xl text-xs font-semibold shadow-lg border border-white/20">
+            <Truck className="w-3.5 h-3.5 text-rose-400" />
             <span className="font-mono font-bold text-white">{trip.vehiclePlate}</span>
-            <span className="text-slate-400">·</span>
+            <span className="text-white/40">·</span>
             <span>{trip.driverName}</span>
           </div>
         </div>
@@ -467,7 +452,7 @@ export const MapView: React.FC<MapViewProps> = ({
           <button
             type="button"
             onClick={() => setTileMode((prev) => (prev === 'osm' ? 'satellite' : 'osm'))}
-            className="flex items-center gap-1.5 min-h-[40px] px-3 py-2 bg-white/95 text-slate-800 hover:bg-slate-100 rounded-xl text-xs font-bold shadow-md border border-slate-200 cursor-pointer"
+            className="flex items-center gap-1.5 min-h-[40px] px-3 py-2 bg-white/82 backdrop-blur-xl text-slate-800 hover:bg-white rounded-xl text-xs font-bold shadow-lg border border-white/85 cursor-pointer"
             title="Ganti Tampilan Peta"
           >
             <Layers className="w-3.5 h-3.5 text-slate-700" />
@@ -477,7 +462,7 @@ export const MapView: React.FC<MapViewProps> = ({
           <button
             type="button"
             onClick={handleRecenter}
-            className="flex items-center gap-1.5 min-h-[40px] px-3.5 py-2 bg-white/95 text-slate-800 hover:bg-slate-100 rounded-xl text-xs font-bold shadow-md border border-slate-200 cursor-pointer"
+            className="flex items-center gap-1.5 min-h-[40px] px-3.5 py-2 bg-white/82 backdrop-blur-xl text-slate-800 hover:bg-white rounded-xl text-xs font-bold shadow-lg border border-white/85 cursor-pointer"
           >
             <Navigation className="w-3.5 h-3.5 text-[#B91C24]" />
             <span className="hidden sm:inline">Pusatkan Rute</span>
@@ -485,35 +470,34 @@ export const MapView: React.FC<MapViewProps> = ({
         </div>
       </div>
 
-      {/* Main OpenStreetMap / Leaflet Viewport */}
+      {/* Main Leaflet Viewport */}
       <div className="relative flex-1 w-full h-full min-h-[280px] z-0">
         <div ref={mapContainerRef} className="w-full h-full" />
       </div>
 
-      {/* Side Legend & Route Timeline Panel */}
-      <div className="w-full md:w-96 bg-white/95 backdrop-blur-md border-t md:border-t-0 md:border-l border-slate-200 z-20 flex flex-col max-h-[45vh] md:max-h-full overflow-hidden shadow-xl">
-        <div className="px-4 py-3 border-b border-slate-200 bg-slate-50/90 shrink-0">
+      {/* Side Frosted Glass Timeline Panel */}
+      <div className="w-full md:w-96 bg-white/84 backdrop-blur-2xl border-t md:border-t-0 md:border-l border-white/85 z-20 flex flex-col max-h-[45vh] md:max-h-full overflow-hidden shadow-2xl">
+        <div className="px-4 py-3 border-b border-slate-200/60 bg-white/50 shrink-0">
           <div className="flex items-center justify-between gap-2">
             <h2 className="text-sm sm:text-base font-bold text-slate-900">
               Rute &amp; Titik Serah Terima
             </h2>
-            <span className="text-xs font-mono font-bold text-slate-600 shrink-0">
+            <span className="text-xs font-mono font-bold text-slate-600 shrink-0 tabular-nums">
               {trip.stops.length} Dealer
             </span>
           </div>
 
-          {/* Color Legend — Single Compact Row */}
-          <div className="flex items-center justify-between gap-1.5 mt-2 pt-2 border-t border-slate-200/80 text-[10px] sm:text-[11px] text-slate-600 whitespace-nowrap overflow-x-auto scrollbar-none">
+          <div className="flex items-center justify-between gap-1.5 mt-2 pt-2 border-t border-slate-200/60 text-[10px] sm:text-[11px] text-slate-600 whitespace-nowrap overflow-x-auto scrollbar-none">
             <div className="flex items-center gap-1 shrink-0">
               <span className="w-2 h-2 rounded-full bg-slate-900 inline-block shrink-0" />
               <span>Gudang Asal</span>
             </div>
             <div className="flex items-center gap-1 shrink-0">
-              <span className="w-2 h-2 rounded-full bg-emerald-600 inline-block shrink-0" />
+              <span className="w-2 h-2 rounded-full bg-emerald-700 inline-block shrink-0" />
               <span>Selesai</span>
             </div>
             <div className="flex items-center gap-1 shrink-0">
-              <span className="w-2 h-2 rounded-full bg-blue-600 inline-block shrink-0" />
+              <span className="w-2 h-2 rounded-full bg-sky-700 inline-block shrink-0" />
               <span>Intransit</span>
             </div>
             <div className="flex items-center gap-1 shrink-0">
@@ -524,8 +508,8 @@ export const MapView: React.FC<MapViewProps> = ({
         </div>
 
         {/* List of Stops Compact */}
-        <div className="p-2 pb-3 space-y-1.5 flex-1 min-h-0 overflow-y-auto">
-          <div className="px-2.5 py-2 rounded-lg border border-slate-200 bg-slate-50/70">
+        <div className="p-2.5 pb-3 space-y-1.5 flex-1 min-h-0 overflow-y-auto">
+          <div className="px-3 py-2 rounded-xl glass-subsurface">
             <div className="flex items-center justify-between gap-2 text-[11px]">
               <div className="flex items-center gap-1.5 min-w-0">
                 <span className="w-4 h-4 rounded-full bg-slate-900 text-white text-[9px] font-bold flex items-center justify-center shrink-0">
@@ -533,14 +517,14 @@ export const MapView: React.FC<MapViewProps> = ({
                 </span>
                 <p className="font-bold text-slate-900 truncate">{trip.originDepo.name}</p>
               </div>
-              <span className="font-mono text-[10px] text-slate-600 shrink-0 whitespace-nowrap">
+              <span className="font-mono text-[10px] text-slate-600 shrink-0 whitespace-nowrap tabular-nums">
                 Departed: <strong className="text-slate-900">{trip.originDepo.departureTime}</strong>
               </span>
             </div>
           </div>
 
           {trip.stops.length === 0 ? (
-            <div className="p-4 text-center text-xs text-slate-500 border border-dashed border-slate-200 rounded-xl">
+            <div className="p-4 text-center text-xs text-slate-500 border border-dashed border-slate-300/80 rounded-xl">
               Belum ada titik dealer dari Google Sheet untuk gudang ini.
             </div>
           ) : (
@@ -564,26 +548,25 @@ export const MapView: React.FC<MapViewProps> = ({
                 <div
                   key={stop.id}
                   onClick={() => focusStop(stop)}
-                  className={`p-2 rounded-lg border transition-all cursor-pointer ${
+                  className={`p-2.5 rounded-xl border transition-all cursor-pointer ${
                     selectedStop?.id === stop.id
-                      ? 'border-[#B91C24] ring-1 ring-red-200 bg-red-50/40'
+                      ? 'border-[#B91C24] ring-1 ring-[#B91C24]/25 bg-rose-50/55'
                       : isCompleted
-                      ? 'border-emerald-200 bg-emerald-50/20 hover:border-emerald-300'
+                      ? 'border-emerald-300/60 bg-emerald-50/35 hover:bg-emerald-50/60'
                       : isArrived
-                      ? 'border-blue-300 bg-blue-50/30 hover:border-blue-400'
-                      : 'border-slate-200 bg-white hover:border-slate-300'
+                      ? 'border-sky-300/70 bg-sky-50/45 hover:bg-sky-50/70'
+                      : 'border-white/85 bg-white/65 hover:bg-white/90'
                   }`}
                 >
-                  {/* Baris 1: No Dealer + Nama Dealer + Nama Kota + Status/Detail */}
                   <div className="flex items-center justify-between gap-1.5 min-w-0">
-                    <div className="flex items-center gap-1 min-w-0 flex-1">
+                    <div className="flex items-center gap-1.5 min-w-0 flex-1">
                       <span
-                        className={`w-3.5 h-3.5 rounded-full text-[9px] font-bold flex items-center justify-center text-white shrink-0 ${
+                        className={`w-4 h-4 rounded-full text-[9px] font-bold flex items-center justify-center text-white shrink-0 ${
                           isCompleted
-                            ? 'bg-emerald-600'
+                            ? 'bg-emerald-700'
                             : isArrived
-                            ? 'bg-blue-600'
-                            : 'bg-slate-400'
+                            ? 'bg-sky-700'
+                            : 'bg-slate-500'
                         }`}
                       >
                         {isCompleted ? '✓' : index + 1}
@@ -598,14 +581,14 @@ export const MapView: React.FC<MapViewProps> = ({
                       )}
                     </div>
 
-                    <div className="flex items-center gap-1 shrink-0">
+                    <div className="flex items-center gap-1.5 shrink-0">
                       <span
-                        className={`text-[9px] font-bold px-1.5 py-0.5 rounded whitespace-nowrap ${
+                        className={`text-[10px] font-bold whitespace-nowrap ${
                           isCompleted
-                            ? 'bg-emerald-100 text-emerald-800'
+                            ? 'text-emerald-700'
                             : isArrived
-                            ? 'bg-blue-100 text-blue-800'
-                            : 'bg-slate-100 text-slate-600'
+                            ? 'text-sky-700'
+                            : 'text-slate-500'
                         }`}
                       >
                         {isCompleted ? 'Selesai' : isArrived ? 'Intransit' : 'Waiting'}
@@ -617,7 +600,7 @@ export const MapView: React.FC<MapViewProps> = ({
                             e.stopPropagation();
                             onSelectDealer(stop);
                           }}
-                          className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-[#B91C24] hover:text-red-900 px-1 py-0.5 rounded hover:bg-red-50 cursor-pointer whitespace-nowrap"
+                          className="inline-flex items-center gap-0.5 text-[10px] font-bold text-[#B91C24] hover:text-red-900 px-1.5 py-0.5 rounded-lg hover:bg-white/75 cursor-pointer whitespace-nowrap"
                           title="Buka Detail Unit"
                         >
                           <Eye className="w-3 h-3" />
@@ -627,23 +610,21 @@ export const MapView: React.FC<MapViewProps> = ({
                     </div>
                   </div>
 
-                  {/* Baris 2: SJ (kiri) dan Muatan (kanan) sejajar 1 baris */}
                   <div className="flex items-center justify-between gap-2 mt-1 text-[10px] text-slate-600 whitespace-nowrap">
                     <span className="font-mono truncate">
                       SJ: <strong className="text-slate-800">{stop.suratJalanNo}</strong>
                     </span>
-                    <span className="shrink-0">
+                    <span className="shrink-0 tabular-nums">
                       Muatan: <strong className="text-slate-900">{stop.qtyUnit} Unit</strong>
                     </span>
                   </div>
 
-                  {/* Baris paling bawah: Jam (kiri) dan Waktu Tempuh (kanan) */}
-                  <div className="flex items-center justify-between gap-2 mt-1 pt-1 border-t border-slate-100 text-[10px] text-slate-500 whitespace-nowrap">
-                    <span className="font-mono truncate">
-                      Jam: <strong className="text-slate-800">{jamText}</strong>
+                  <div className="flex items-center justify-between gap-2 mt-1 pt-1 border-t border-slate-200/55 text-[10px] text-slate-500 whitespace-nowrap">
+                    <span className="font-mono truncate tabular-nums">
+                      Jam: <strong className="text-slate-800">{jamText || '-'}</strong>
                     </span>
-                    <span className="font-mono shrink-0">
-                      Waktu Tempuh: <strong className="text-slate-800">{durationText}</strong>
+                    <span className="font-mono shrink-0 tabular-nums">
+                      Waktu Tempuh: <strong className="text-slate-800">{durationText || '-'}</strong>
                     </span>
                   </div>
                 </div>

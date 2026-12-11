@@ -24,15 +24,15 @@ export const SheetConfirmDialog: React.FC<SheetConfirmDialogProps> = ({
   if (!payload) return null;
 
   return (
-    <div className="fixed inset-0 z-[2600] flex items-center justify-center p-4 bg-slate-950/65 backdrop-blur-xs">
+    <div className="fixed inset-0 z-[2600] flex items-center justify-center p-4 bg-slate-950/45 backdrop-blur-sm">
       <div
         className="fixed inset-0"
         onClick={() => {
           if (!payload.isLoading) onCancel();
         }}
       />
-      <div className="relative z-10 w-full max-w-md bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden animate-in zoom-in-95 duration-150">
-        <div className="bg-slate-900 text-white px-4 py-3 flex items-center justify-between">
+      <div className="relative z-10 w-full max-w-md glass-modal rounded-3xl overflow-hidden animate-in zoom-in-95 duration-150">
+        <div className="bg-slate-900/90 backdrop-blur-xl text-white px-4 py-3.5 flex items-center justify-between border-b border-white/15">
           <div className="flex items-center gap-2">
             <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
             <h3 className="font-bold text-xs sm:text-sm">{payload.title}</h3>
@@ -41,7 +41,7 @@ export const SheetConfirmDialog: React.FC<SheetConfirmDialogProps> = ({
             <button
               type="button"
               onClick={onCancel}
-              className="p-1 text-slate-400 hover:text-white rounded-lg cursor-pointer"
+              className="p-1 text-slate-300 hover:text-white rounded-lg hover:bg-white/10 cursor-pointer"
             >
               <X className="w-4 h-4" />
             </button>
@@ -53,27 +53,27 @@ export const SheetConfirmDialog: React.FC<SheetConfirmDialogProps> = ({
             {payload.description}
           </p>
 
-          <div className="bg-emerald-50/70 border border-emerald-200 rounded-xl p-3 space-y-1.5">
-            <div className="flex items-center gap-1.5 font-bold text-emerald-900">
+          <div className="bg-emerald-500/10 border border-emerald-500/25 rounded-2xl p-3 space-y-1.5">
+            <div className="flex items-center gap-1.5 font-bold text-emerald-950">
               <FileSpreadsheet className="w-4 h-4 text-emerald-700 shrink-0" />
               <span className="truncate">{payload.targetName}</span>
             </div>
-            <ul className="space-y-1 text-[11px] text-emerald-800 pl-1">
+            <ul className="space-y-1 text-[11px] text-emerald-900 pl-1">
               {payload.details.map((item, idx) => (
                 <li key={idx} className="flex items-start gap-1.5">
-                  <span className="text-emerald-600 font-bold">•</span>
+                  <span className="text-emerald-700 font-bold">•</span>
                   <span>{item}</span>
                 </li>
               ))}
             </ul>
           </div>
 
-          <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+          <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-200/55">
             <button
               type="button"
               onClick={onCancel}
               disabled={payload.isLoading}
-              className="px-3.5 py-2 rounded-lg text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 transition-colors cursor-pointer disabled:opacity-50"
+              className="px-4 py-2 rounded-xl text-xs font-semibold text-slate-700 bg-white/80 hover:bg-white border border-slate-200/80 transition-colors cursor-pointer disabled:opacity-50"
             >
               Batal
             </button>
@@ -81,7 +81,7 @@ export const SheetConfirmDialog: React.FC<SheetConfirmDialogProps> = ({
               type="button"
               onClick={onConfirm}
               disabled={payload.isLoading}
-              className="px-4 py-2 rounded-lg text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 transition-colors cursor-pointer flex items-center gap-1.5 shadow-xs disabled:opacity-60"
+              className="px-4 py-2 rounded-xl text-xs font-bold text-white bg-emerald-700 hover:bg-emerald-800 transition-colors cursor-pointer flex items-center gap-1.5 disabled:opacity-60"
             >
               <Check className="w-3.5 h-3.5" />
               <span>

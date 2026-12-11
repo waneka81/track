@@ -32,40 +32,48 @@ export const LoginModal: React.FC<LoginModalProps> = ({ onLogin, onGoogleLogin }
   };
 
   return (
-    <div className="min-h-screen bg-[#F3F5F8] flex flex-col relative overflow-x-hidden">
-      {/* Top Crimson Brand Header */}
-      <div className="w-full bg-gradient-to-r from-[#DC1E28] via-[#CF1721] to-[#B5121B] pt-10 pb-20 px-4 text-center text-white">
-        <div className="max-w-md mx-auto">
-          <div className="inline-flex items-center justify-center w-14 h-14 rounded-2xl bg-white text-[#DC1E28] shadow-md mb-3.5">
+    <div className="min-h-screen glass-app-canvas flex flex-col relative overflow-x-hidden">
+      {/* Frosted Crimson Brand Header */}
+      <div className="w-full glass-header-bar pt-10 pb-22 px-4 text-center text-white relative overflow-hidden">
+        <div
+          className="pointer-events-none absolute -top-16 -right-12 w-56 h-56 rounded-full bg-white/12 blur-2xl"
+          aria-hidden="true"
+        />
+        <div
+          className="pointer-events-none absolute -bottom-20 -left-10 w-52 h-52 rounded-full bg-rose-300/15 blur-2xl"
+          aria-hidden="true"
+        />
+        <div className="relative z-10 max-w-md mx-auto">
+          <div className="inline-flex items-center justify-center w-14 h-14 rounded-2xl bg-white/95 backdrop-blur-md text-[#B91C24] shadow-[0_10px_28px_rgba(0,0,0,0.18)] border border-white mb-3.5">
             <Truck className="w-8 h-8" strokeWidth={2.2} />
           </div>
-          <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-white">
+          <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-white text-balance">
             DAMTrack Express
           </h1>
-          <p className="mt-1.5 text-sm text-red-100 max-w-sm mx-auto">
+          <p className="mt-1.5 text-sm text-white/85 max-w-sm mx-auto">
             Monitoring Distribusi Sepeda Motor Terintegrasi Google Sheets
           </p>
         </div>
       </div>
 
-      {/* Overlapping Clean Login Card */}
-      <div className="relative z-10 w-full max-w-md mx-auto px-4 -mt-12 pb-10">
-        <div className="bg-white py-6 px-5 sm:px-7 shadow-[0_8px_30px_rgba(15,23,42,0.08)] rounded-3xl border border-slate-100 space-y-5">
+      {/* Overlapping Frosted Glass Login Card */}
+      <div className="relative z-10 w-full max-w-md mx-auto px-4 -mt-13 pb-10">
+        <div className="glass-modal py-6 px-5 sm:px-7 rounded-3xl space-y-5">
           <div>
-            <label className="block text-xs font-extrabold text-slate-700 mb-2">
+            <label className="block text-xs font-bold text-slate-700 mb-2">
               Pilih Peran Akses
             </label>
-            <div className="grid grid-cols-3 gap-2">
+            <div className="grid grid-cols-3 gap-1.5 p-1 rounded-2xl bg-slate-900/[0.045] border border-white/80">
               <button
                 type="button"
                 onClick={() => {
                   setSelectedRole('driver');
                   setErrorMsg('');
                 }}
-                className={`min-h-[44px] py-2 px-2 text-xs sm:text-[13px] font-bold rounded-xl border inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                className={`min-h-[42px] py-2 px-2 text-xs sm:text-[13px] font-bold rounded-xl inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#B91C24] ${
                   selectedRole === 'driver'
-                    ? 'bg-[#DC1E28] text-white border-[#DC1E28] shadow-xs'
-                    : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                    ? 'bg-[#B91C24] text-white shadow-[0_4px_12px_rgba(185,28,36,0.28)]'
+                    : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
                 }`}
               >
                 <Truck className="w-3.5 h-3.5 shrink-0" />
@@ -77,10 +85,10 @@ export const LoginModal: React.FC<LoginModalProps> = ({ onLogin, onGoogleLogin }
                   setSelectedRole('admin');
                   setErrorMsg('');
                 }}
-                className={`min-h-[44px] py-2 px-2 text-xs sm:text-[13px] font-bold rounded-xl border inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                className={`min-h-[42px] py-2 px-2 text-xs sm:text-[13px] font-bold rounded-xl inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#B91C24] ${
                   selectedRole === 'admin'
-                    ? 'bg-[#DC1E28] text-white border-[#DC1E28] shadow-xs'
-                    : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                    ? 'bg-[#B91C24] text-white shadow-[0_4px_12px_rgba(185,28,36,0.28)]'
+                    : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
                 }`}
               >
                 <Building2 className="w-3.5 h-3.5 shrink-0" />
@@ -92,10 +100,10 @@ export const LoginModal: React.FC<LoginModalProps> = ({ onLogin, onGoogleLogin }
                   setSelectedRole('public');
                   setErrorMsg('');
                 }}
-                className={`min-h-[44px] py-2 px-2 text-xs sm:text-[13px] font-bold rounded-xl border inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                className={`min-h-[42px] py-2 px-2 text-xs sm:text-[13px] font-bold rounded-xl inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#B91C24] ${
                   selectedRole === 'public'
-                    ? 'bg-[#DC1E28] text-white border-[#DC1E28] shadow-xs'
-                    : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                    ? 'bg-[#B91C24] text-white shadow-[0_4px_12px_rgba(185,28,36,0.28)]'
+                    : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
                 }`}
               >
                 <Search className="w-3.5 h-3.5 shrink-0" />
@@ -105,7 +113,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({ onLogin, onGoogleLogin }
           </div>
 
           {/* Primary Google Sign-In */}
-          <div className="bg-slate-50 border border-slate-200/80 rounded-2xl p-4 text-center space-y-2.5">
+          <div className="glass-subsurface rounded-2xl p-4 text-center space-y-2.5">
             <p className="text-xs sm:text-[13px] font-bold text-slate-800">
               Masuk dengan Akun Google untuk Memuat Data Google Sheets
             </p>
@@ -131,12 +139,12 @@ export const LoginModal: React.FC<LoginModalProps> = ({ onLogin, onGoogleLogin }
             </div>
           </div>
 
-          <div className="relative flex items-center justify-center">
-            <div className="border-t border-slate-200 w-full" />
-            <span className="bg-white px-3 text-xs font-medium text-slate-400 whitespace-nowrap">
+          <div className="relative flex items-center justify-center gap-3">
+            <div className="border-t border-slate-300/60 flex-1" />
+            <span className="text-xs font-medium text-slate-500 whitespace-nowrap">
               atau masuk manual
             </span>
-            <div className="border-t border-slate-200 w-full" />
+            <div className="border-t border-slate-300/60 flex-1" />
           </div>
 
           <form className="space-y-3" onSubmit={handleSubmit}>
@@ -154,7 +162,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({ onLogin, onGoogleLogin }
                   value={username}
                   onChange={(e) => setUsername(e.target.value)}
                   placeholder="Masukkan nama pengguna"
-                  className="w-full pl-10 pr-3 py-2.5 text-sm font-medium border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#DC1E28] bg-slate-50"
+                  className="w-full pl-10 pr-3 py-2.5 text-sm font-medium glass-input rounded-xl focus:outline-none focus:ring-2 focus:ring-[#B91C24]"
                 />
               </div>
             </div>
@@ -173,12 +181,12 @@ export const LoginModal: React.FC<LoginModalProps> = ({ onLogin, onGoogleLogin }
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder="Masukkan kata sandi"
-                  className="w-full pl-10 pr-10 py-2.5 text-sm font-medium border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#DC1E28] bg-slate-50"
+                  className="w-full pl-10 pr-10 py-2.5 text-sm font-medium glass-input rounded-xl focus:outline-none focus:ring-2 focus:ring-[#B91C24]"
                 />
                 <button
                   type="button"
                   onClick={() => setShowPassword(!showPassword)}
-                  className="absolute inset-y-0 right-0 pr-3.5 flex items-center text-slate-400 hover:text-slate-600 cursor-pointer"
+                  className="absolute inset-y-0 right-0 pr-3.5 flex items-center text-slate-400 hover:text-slate-700 cursor-pointer"
                   aria-label={showPassword ? 'Sembunyikan sandi' : 'Lihat sandi'}
                 >
                   {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
@@ -187,12 +195,12 @@ export const LoginModal: React.FC<LoginModalProps> = ({ onLogin, onGoogleLogin }
             </div>
 
             {errorMsg && (
-              <p className="text-xs text-[#DC1E28] font-bold">{errorMsg}</p>
+              <p className="text-xs text-[#B91C24] font-bold">{errorMsg}</p>
             )}
 
             <button
               type="submit"
-              className="w-full min-h-[46px] py-2.5 px-4 bg-slate-900 hover:bg-slate-800 text-white font-bold text-sm sm:text-[15px] rounded-xl shadow-xs transition-all cursor-pointer flex items-center justify-center gap-2"
+              className="w-full min-h-[46px] py-2.5 px-4 bg-slate-900/95 hover:bg-slate-900 text-white font-bold text-sm sm:text-[15px] rounded-xl shadow-[0_8px_20px_rgba(15,23,42,0.18)] transition-all cursor-pointer flex items-center justify-center gap-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900"
             >
               <span>Masuk ke Aplikasi</span>
               <ArrowRight className="w-4 h-4" />

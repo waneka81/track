@@ -3,8 +3,9 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { User } from 'firebase/auth';
+import { CheckCircle2 } from 'lucide-react';
 import {
   DeliveryTrip,
   DealerStop,
@@ -41,15 +42,17 @@ import {
   SheetConnectionConfig,
   DriverMappingRecord,
   getSpreadsheetMetadata,
-  readSheetValues,
+  readMultipleSheetValues,
   readTripSheetValues,
   findDriverMappingByEmail,
   parseAllDriverMappings,
   parseSheetsToTrips,
+  findUnitTabTitle,
   updateStopStatusAndLogInSheet,
   updateWarehouseCheckoutInSheet,
   resetTripStatusesInSheet,
   GoogleAuthExpiredError,
+  GoogleDrivePermissionError,
 } from './services/googleSheetsApi';
 import {
   checkIsFirestoreAdmin,
@@ -250,15 +253,22 @@ export default function App() {
 
   // Success Toast State
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const manualSheetOverrideRef = useRef<boolean>(false);
+  const lastCloudSpreadsheetIdRef = useRef<string | null>(null);
+  const lastGoogleEmailRef = useRef<string | null>(null);
 
   // Initialize Firebase Google Auth listener
   useEffect(() => {
     const unsubscribe = initGoogleAuth(
       (user, token) => {
+        lastGoogleEmailRef.current = user.email?.toLowerCase() || null;
         setGoogleUser(user);
         setGoogleAccessToken(token);
       },
       (user) => {
+        if (user?.email) {
+          lastGoogleEmailRef.current = user.email.toLowerCase();
+        }
         setGoogleUser(user);
         setGoogleAccessToken(null);
       }
@@ -286,8 +296,23 @@ export default function App() {
     const unsub = subscribePrimarySheetConfig((cloudCfg) => {
       setCloudPrimarySheet(cloudCfg);
       if (cloudCfg) {
+        const prevCloudId = lastCloudSpreadsheetIdRef.current;
+        const cloudChangedOnServer =
+          prevCloudId !== null && cloudCfg.spreadsheetId !== prevCloudId;
+        lastCloudSpreadsheetIdRef.current = cloudCfg.spreadsheetId;
+
+        if (manualSheetOverrideRef.current && !cloudChangedOnServer) {
+          return;
+        }
+        if (cloudChangedOnServer) {
+          manualSheetOverrideRef.current = false;
+        }
+
         setSheetConnection((prev) => ({
           ...cloudCfg,
+          unitSheet:
+            cloudCfg.unitSheet ||
+            (prev?.spreadsheetId === cloudCfg.spreadsheetId ? prev.unitSheet : ''),
           suratJalanSheet:
             cloudCfg.suratJalanSheet ||
             (prev?.spreadsheetId === cloudCfg.spreadsheetId ? prev.suratJalanSheet : undefined),
@@ -308,31 +333,92 @@ export default function App() {
     };
   }, [googleUser]);
 
-  // Sync non-sensitive state to LocalStorage
+  const stripInlineMediaFromTrips = (
+    trips: DeliveryTrip[],
+    keepTripId?: string
+  ): DeliveryTrip[] =>
+    trips.map((t) => {
+      if (keepTripId && t.id === keepTripId) return t;
+      return {
+        ...t,
+        originDepo: t.originDepo
+          ? {
+              ...t.originDepo,
+              checkoutPhotoUrl: t.originDepo.checkoutPhotoUrl?.startsWith('data:image/')
+                ? undefined
+                : t.originDepo.checkoutPhotoUrl,
+            }
+          : t.originDepo,
+        stops: t.stops.map((s) =>
+          s.confirmation
+            ? {
+                ...s,
+                confirmation: {
+                  ...s.confirmation,
+                  photoEvidenceUrl: s.confirmation.photoEvidenceUrl?.startsWith('data:image/')
+                    ? ''
+                    : s.confirmation.photoEvidenceUrl,
+                  signatureDataUrl: s.confirmation.signatureDataUrl?.startsWith('data:image/')
+                    ? ''
+                    : s.confirmation.signatureDataUrl,
+                },
+              }
+            : s
+        ),
+      };
+    });
+
+  // Sync non-sensitive state to LocalStorage safely (never crash on browser 5MB QuotaExceededError)
   useEffect(() => {
-    localStorage.setItem(
-      STORAGE_KEY_AUTH,
-      JSON.stringify({ isLoggedIn, userRole, currentUser })
-    );
+    try {
+      localStorage.setItem(
+        STORAGE_KEY_AUTH,
+        JSON.stringify({ isLoggedIn, userRole, currentUser })
+      );
+    } catch {
+      // ignore storage quota errors for auth metadata
+    }
   }, [isLoggedIn, userRole, currentUser]);
 
   useEffect(() => {
-    localStorage.setItem(STORAGE_KEY_TRUCK_TRIPS, JSON.stringify(truckTrips));
-  }, [truckTrips]);
+    try {
+      localStorage.setItem(STORAGE_KEY_TRUCK_TRIPS, JSON.stringify(truckTrips));
+    } catch {
+      try {
+        const activeOnly = stripInlineMediaFromTrips(truckTrips, activeTripId);
+        localStorage.setItem(STORAGE_KEY_TRUCK_TRIPS, JSON.stringify(activeOnly));
+      } catch {
+        try {
+          const compactAll = stripInlineMediaFromTrips(truckTrips);
+          localStorage.setItem(STORAGE_KEY_TRUCK_TRIPS, JSON.stringify(compactAll));
+        } catch {
+          // Keep full trips in React memory even if browser localStorage is full
+        }
+      }
+    }
+  }, [truckTrips, activeTripId]);
 
   useEffect(() => {
-    if (activeTripId) {
-      localStorage.setItem(STORAGE_KEY_ACTIVE_TRIP, activeTripId);
-    } else {
-      localStorage.removeItem(STORAGE_KEY_ACTIVE_TRIP);
+    try {
+      if (activeTripId) {
+        localStorage.setItem(STORAGE_KEY_ACTIVE_TRIP, activeTripId);
+      } else {
+        localStorage.removeItem(STORAGE_KEY_ACTIVE_TRIP);
+      }
+    } catch {
+      // ignore storage quota error
     }
   }, [activeTripId]);
 
   useEffect(() => {
-    if (sheetConnection) {
-      localStorage.setItem(STORAGE_KEY_SHEET_CONFIG, JSON.stringify(sheetConnection));
-    } else {
-      localStorage.removeItem(STORAGE_KEY_SHEET_CONFIG);
+    try {
+      if (sheetConnection) {
+        localStorage.setItem(STORAGE_KEY_SHEET_CONFIG, JSON.stringify(sheetConnection));
+      } else {
+        localStorage.removeItem(STORAGE_KEY_SHEET_CONFIG);
+      }
+    } catch {
+      // ignore storage quota error
     }
   }, [sheetConnection]);
 
@@ -345,11 +431,11 @@ export default function App() {
     }
   };
 
-  const showToast = (msg: string) => {
+  const showToast = (msg: string, durationMs = 5000) => {
     setToastMessage(msg);
     setTimeout(() => {
       setToastMessage(null);
-    }, 4500);
+    }, durationMs);
   };
 
   const applyDriverMappingToSession = (mapping: DriverMappingRecord) => {
@@ -375,9 +461,10 @@ export default function App() {
       let resolvedDriverTab = config.driverSheet || '';
       let resolvedSuratJalanTab = config.suratJalanSheet || '';
       let resolvedDealerTab = config.dealerSheet || '';
+      let resolvedUnitTab = config.unitSheet || '';
       const resolvedLogTab = config.logSheet || '';
 
-      if (!resolvedDriverTab || !resolvedSuratJalanTab || !resolvedDealerTab) {
+      if (!resolvedDriverTab || !resolvedSuratJalanTab || !resolvedDealerTab || !resolvedUnitTab) {
         const meta = await getSpreadsheetMetadata(accessToken, config.spreadsheetId);
         if (!resolvedDriverTab) {
           const foundDriver = meta.sheets.find((s) =>
@@ -411,18 +498,40 @@ export default function App() {
           );
           resolvedDealerTab = foundDealer ? foundDealer.title : '';
         }
+        if (!resolvedUnitTab) {
+          resolvedUnitTab = findUnitTabTitle(
+            meta.sheets.map((s) => s.title),
+            [
+              config.jadwalSheet,
+              resolvedSuratJalanTab,
+              resolvedDealerTab,
+              resolvedDriverTab,
+              resolvedLogTab,
+            ]
+          );
+        }
       }
 
       let matchedMapping: DriverMappingRecord | null = null;
       let allMappings: DriverMappingRecord[] = [];
       let effectivePlateFilter = config.vehiclePlateFilter || '';
 
+      const companionTabs = [
+        resolvedDriverTab,
+        resolvedSuratJalanTab,
+        resolvedDealerTab,
+        resolvedUnitTab,
+      ].filter(Boolean);
+
+      const [batchedCompanion, jadwalRows] = await Promise.all([
+        companionTabs.length > 0
+          ? readMultipleSheetValues(accessToken, config.spreadsheetId, companionTabs)
+          : Promise.resolve({} as Record<string, string[][]>),
+        readTripSheetValues(accessToken, config.spreadsheetId, config.jadwalSheet),
+      ]);
+
       if (resolvedDriverTab) {
-        const driverRows = await readSheetValues(
-          accessToken,
-          config.spreadsheetId,
-          resolvedDriverTab
-        );
+        const driverRows = batchedCompanion[resolvedDriverTab] || [];
         const mappingRes = findDriverMappingByEmail(driverRows, user.email);
         if (mappingRes.hasAnyMappings && !mappingRes.matched) {
           setTruckTrips([]);
@@ -447,22 +556,11 @@ export default function App() {
         }
       }
 
-      const jadwalRows = await readTripSheetValues(
-        accessToken,
-        config.spreadsheetId,
-        config.jadwalSheet
-      );
       const suratJalanRows = resolvedSuratJalanTab
-        ? await readSheetValues(accessToken, config.spreadsheetId, resolvedSuratJalanTab)
+        ? batchedCompanion[resolvedSuratJalanTab] || []
         : [];
-      const dealerRows = resolvedDealerTab
-        ? await readSheetValues(accessToken, config.spreadsheetId, resolvedDealerTab).catch(
-            () => [] as string[][]
-          )
-        : [];
-      const unitRows = config.unitSheet
-        ? await readSheetValues(accessToken, config.spreadsheetId, config.unitSheet)
-        : [];
+      const dealerRows = resolvedDealerTab ? batchedCompanion[resolvedDealerTab] || [] : [];
+      const unitRows = resolvedUnitTab ? batchedCompanion[resolvedUnitTab] || [] : [];
 
       const { truckTrips: parsedTrips, importedCount, primaryTripId } = parseSheetsToTrips(
         jadwalRows,
@@ -492,10 +590,12 @@ export default function App() {
         prev
           ? {
               ...prev,
+              unitSheet: resolvedUnitTab || prev.unitSheet,
               suratJalanSheet: resolvedSuratJalanTab || prev.suratJalanSheet,
               dealerSheet: resolvedDealerTab || prev.dealerSheet,
               logSheet: resolvedLogTab || prev.logSheet,
               driverSheet: resolvedDriverTab || undefined,
+              photoUploadWebAppUrl: config.photoUploadWebAppUrl ?? prev.photoUploadWebAppUrl,
               vehiclePlateFilter: effectivePlateFilter || undefined,
               lastSyncedAt: nowTime,
             }
@@ -524,13 +624,24 @@ export default function App() {
     }
   };
 
-  const resolveSheetConfigForUser = async (): Promise<SheetConnectionConfig | null> => {
+  const resolveSheetConfigForUser = async (
+    ignoreManualOverride = false
+  ): Promise<SheetConnectionConfig | null> => {
     try {
       const cloudCfg = await fetchPrimarySheetConfig();
       if (cloudCfg) {
         setCloudPrimarySheet(cloudCfg);
+        lastCloudSpreadsheetIdRef.current = cloudCfg.spreadsheetId;
+        if (manualSheetOverrideRef.current && !ignoreManualOverride && sheetConnection) {
+          return sheetConnection;
+        }
         const mergedCfg: SheetConnectionConfig = {
           ...cloudCfg,
+          unitSheet:
+            cloudCfg.unitSheet ||
+            (sheetConnection?.spreadsheetId === cloudCfg.spreadsheetId
+              ? sheetConnection.unitSheet
+              : ''),
           suratJalanSheet:
             cloudCfg.suratJalanSheet ||
             (sheetConnection?.spreadsheetId === cloudCfg.spreadsheetId
@@ -559,22 +670,35 @@ export default function App() {
     return sheetConnection;
   };
 
-  const handleGoogleSignIn = async () => {
-    const result = await googleSignIn();
+  const handleGoogleSignIn = async (options?: { forceConsent?: boolean }) => {
+    const prevEmail = lastGoogleEmailRef.current;
+    const result = await googleSignIn(options);
     if (result) {
+      const nextEmail = result.user.email?.toLowerCase() || null;
+      const switchedAccount = !!prevEmail && !!nextEmail && prevEmail !== nextEmail;
+      lastGoogleEmailRef.current = nextEmail;
+      if (switchedAccount) {
+        manualSheetOverrideRef.current = false;
+        setTruckTrips([]);
+        setActiveTripId('');
+        setSelectedDealerId('');
+      }
+
       setGoogleUser(result.user);
       setGoogleAccessToken(result.accessToken);
       checkIsFirestoreAdmin(result.user)
         .then(setIsFirestoreAdmin)
         .catch(() => setIsFirestoreAdmin(false));
 
-      const activeCfg = await resolveSheetConfigForUser();
+      const activeCfg = await resolveSheetConfigForUser(switchedAccount);
       const synced = await autoSyncSheetForUser(
         result.accessToken,
         result.user,
         activeCfg
       );
-      if (synced) {
+      if (options?.forceConsent) {
+        showToast('✓ Akses Google Drive & Sheets berhasil diperbarui.');
+      } else if (synced) {
         showToast(`✓ Jadwal berhasil dimuat otomatis untuk ${result.user.displayName || result.user.email}`);
       } else {
         showToast(`✓ Akun Google terhubung (${result.user.email || result.user.displayName})`);
@@ -584,11 +708,22 @@ export default function App() {
 
   const handleGoogleSignOut = async () => {
     await googleLogout();
+    manualSheetOverrideRef.current = false;
+    lastGoogleEmailRef.current = null;
     setGoogleUser(null);
     setGoogleAccessToken(null);
     setIsFirestoreAdmin(false);
     setCloudPrimarySheet(null);
-    showToast('Sesi Google Drive & Sheets diputuskan.');
+    setSheetConnection(null);
+    setTruckTrips([]);
+    setActiveTripId('');
+    setSelectedDealerId('');
+    try {
+      localStorage.removeItem(STORAGE_KEY_SHEET_CONFIG);
+      localStorage.removeItem(STORAGE_KEY_TRUCK_TRIPS);
+      localStorage.removeItem(STORAGE_KEY_ACTIVE_TRIP);
+    } catch {}
+    showToast('Sesi akun Google diputuskan. Silakan login dengan akun Google baru.');
   };
 
   const handleLogin = (role: UserRole, username: string) => {
@@ -600,8 +735,19 @@ export default function App() {
   };
 
   const handleLoginWithGoogle = async (role: UserRole) => {
+    const prevEmail = lastGoogleEmailRef.current;
     const result = await googleSignIn();
     if (result) {
+      const nextEmail = result.user.email?.toLowerCase() || null;
+      const switchedAccount = !!prevEmail && !!nextEmail && prevEmail !== nextEmail;
+      lastGoogleEmailRef.current = nextEmail;
+      if (switchedAccount) {
+        manualSheetOverrideRef.current = false;
+        setTruckTrips([]);
+        setActiveTripId('');
+        setSelectedDealerId('');
+      }
+
       setGoogleUser(result.user);
       setGoogleAccessToken(result.accessToken);
       setIsLoggedIn(true);
@@ -613,7 +759,7 @@ export default function App() {
         .then(setIsFirestoreAdmin)
         .catch(() => setIsFirestoreAdmin(false));
 
-      const activeCfg = await resolveSheetConfigForUser();
+      const activeCfg = await resolveSheetConfigForUser(switchedAccount);
       const synced = await autoSyncSheetForUser(
         result.accessToken,
         result.user,
@@ -629,6 +775,8 @@ export default function App() {
   };
 
   const handleLogout = async () => {
+    manualSheetOverrideRef.current = false;
+    lastGoogleEmailRef.current = null;
     setIsLoggedIn(false);
     setUserRole('driver');
     setCurrentTab('dashboard');
@@ -725,7 +873,7 @@ export default function App() {
       const sheetDetails: string[] = [
         `Perbarui baris ${confirmedStop.suratJalanNo} (${confirmedStop.dealerName}) di tab "${sheetConnection.jadwalSheet}" (Status "Selesai", Tgl/Waktu Serah Terima, Koordinat, Waktu Tempuh, Penerima: ${confirmationData.recipientName})`,
         confirmationData.photoEvidenceUrl
-          ? 'Unggah foto bukti serah terima ke Google Drive & tampilkan tautan/pratinjau di kolom Foto_Serah_Terima'
+          ? 'Unggah foto bukti serah terima ke folder Google Drive & simpan link Drive di kolom Foto_Serah_Terima'
           : 'Tanpa lampiran foto bukti serah terima',
       ];
       if (sheetConnection.suratJalanSheet) {
@@ -772,13 +920,40 @@ export default function App() {
         activeToken = signInRes.accessToken;
       }
 
-      const res = await updateStopStatusAndLogInSheet(
-        activeToken,
-        sheetConnection,
-        handoverSheetConfirm.tripSnapshot,
-        handoverSheetConfirm.dealerStop,
-        handoverSheetConfirm.confirmationData
-      );
+      let res;
+      try {
+        res = await updateStopStatusAndLogInSheet(
+          activeToken,
+          sheetConnection,
+          handoverSheetConfirm.tripSnapshot,
+          handoverSheetConfirm.dealerStop,
+          handoverSheetConfirm.confirmationData
+        );
+      } catch (err) {
+        if (
+          err instanceof GoogleAuthExpiredError ||
+          err instanceof GoogleDrivePermissionError
+        ) {
+          const needConsent = err instanceof GoogleDrivePermissionError;
+          clearCachedGoogleToken();
+          setGoogleAccessToken(null);
+          const reAuthRes = await googleSignIn({ forceConsent: needConsent });
+          if (!reAuthRes?.accessToken) {
+            throw err;
+          }
+          setGoogleUser(reAuthRes.user);
+          setGoogleAccessToken(reAuthRes.accessToken);
+          res = await updateStopStatusAndLogInSheet(
+            reAuthRes.accessToken,
+            sheetConnection,
+            handoverSheetConfirm.tripSnapshot,
+            handoverSheetConfirm.dealerStop,
+            handoverSheetConfirm.confirmationData
+          );
+        } else {
+          throw err;
+        }
+      }
       if (res.uploadedPhotoUrl) {
         const targetTripId = handoverSheetConfirm.tripSnapshot.id;
         const targetStopId = handoverSheetConfirm.dealerStop.id;
@@ -816,11 +991,18 @@ export default function App() {
       );
       setHandoverSheetConfirm(null);
       if (res.statusUpdated) {
-        showToast(
-          res.uploadedPhotoUrl
-            ? `✓ Google Sheet "${sheetConnection.spreadsheetTitle}" & foto Drive diperbarui!`
-            : `✓ Google Sheet "${sheetConnection.spreadsheetTitle}" berhasil diperbarui!`
-        );
+        if (res.photoUploadWarning) {
+          showToast(
+            `✓ Google Sheet "${sheetConnection.spreadsheetTitle}" diperbarui, namun foto Drive gagal: ${res.photoUploadWarning}`,
+            8000
+          );
+        } else {
+          showToast(
+            res.uploadedPhotoUrl
+              ? `✓ Google Sheet "${sheetConnection.spreadsheetTitle}" & foto Drive diperbarui!`
+              : `✓ Google Sheet "${sheetConnection.spreadsheetTitle}" berhasil diperbarui!`
+          );
+        }
       } else {
         showToast('✓ Data lokal dicatat. Baris Surat Jalan tidak ditemukan pada tab Trip.');
       }
@@ -831,6 +1013,11 @@ export default function App() {
         setGoogleAccessToken(null);
         setIsSheetsModalOpen(true);
         showToast('Sesi Google berakhir. Silakan Sign in with Google untuk mengirim ke Sheet.');
+      } else if (err instanceof GoogleDrivePermissionError) {
+        setIsSheetsModalOpen(true);
+        showToast(
+          '⚠️ Foto belum tersimpan: centang izin Google Drive saat login Google lalu coba kirim lagi.'
+        );
       } else {
         const msg = err instanceof Error ? err.message : 'Gagal memperbarui Google Sheet.';
         showToast(`⚠️ ${msg}`);
@@ -912,10 +1099,14 @@ export default function App() {
             photoEvidenceUrl
           );
         } catch (err) {
-          if (err instanceof GoogleAuthExpiredError) {
+          if (
+            err instanceof GoogleAuthExpiredError ||
+            err instanceof GoogleDrivePermissionError
+          ) {
+            const needConsent = err instanceof GoogleDrivePermissionError;
             clearCachedGoogleToken();
             setGoogleAccessToken(null);
-            const signInRes = await googleSignIn().catch(() => null);
+            const signInRes = await googleSignIn({ forceConsent: needConsent }).catch(() => null);
             if (!signInRes?.accessToken) {
               throw err;
             }
@@ -993,6 +1184,11 @@ export default function App() {
           showToast(
             `✓ Check out tercatat (${departureTime}), sesi Google berakhir untuk update Sheet.`
           );
+        } else if (err instanceof GoogleDrivePermissionError) {
+          setIsSheetsModalOpen(true);
+          showToast(
+            `✓ Check out tercatat (${departureTime}), namun izin Google Drive diperlukan untuk menyimpan foto.`
+          );
         } else {
           const msg = err instanceof Error ? err.message : 'Gagal sinkron ke Sheet';
           showToast(`✓ Check out tercatat (${departureTime}). Sheet: ${msg}`);
@@ -1013,7 +1209,8 @@ export default function App() {
       showToast(
         sheetUpdated
           ? `✓ Check out berhasil (${departureDate} ${departureTime}) & tersinkron ke Google Sheet${addedColsNote}${photoWarningNote}!`
-          : `✓ Check out gudang berhasil! Waktu berangkat tercatat (${departureDate} ${departureTime}).`
+          : `✓ Check out gudang berhasil! Waktu berangkat tercatat (${departureDate} ${departureTime}).`,
+        photoWarningNote ? 8000 : 5000
       );
     }
   };
@@ -1160,7 +1357,7 @@ export default function App() {
   }
 
   return (
-    <div className="h-dvh overflow-hidden bg-[#F4F5F7] flex flex-col text-slate-900">
+    <div className="h-dvh overflow-hidden glass-app-canvas flex flex-col text-slate-900">
       <HeaderNav
         currentTab={currentTab}
         onChangeTab={navigateToTab}
@@ -1285,15 +1482,34 @@ export default function App() {
           setGoogleAccessToken(null);
         }}
         connection={sheetConnection}
-        onUpdateConnection={setSheetConnection}
+        onUpdateConnection={(nextCfg) => {
+          if (
+            nextCfg &&
+            cloudPrimarySheet?.spreadsheetId &&
+            nextCfg.spreadsheetId !== cloudPrimarySheet.spreadsheetId
+          ) {
+            manualSheetOverrideRef.current = true;
+          } else if (!nextCfg || nextCfg.spreadsheetId === cloudPrimarySheet?.spreadsheetId) {
+            manualSheetOverrideRef.current = false;
+          }
+          setSheetConnection(nextCfg);
+        }}
         allTrips={truckTrips}
         onApplyImportedTrips={(importedTrips, _count, primaryTripId) => {
           setTruckTrips(importedTrips);
-          setActiveTripId(primaryTripId);
-          const primaryTrip =
-            importedTrips.find((t) => t.id === primaryTripId) || importedTrips[0];
+          const resolvedTripId = importedTrips.some((t) => t.id === activeTripId)
+            ? activeTripId
+            : primaryTripId;
+          setActiveTripId(resolvedTripId);
+          const resolvedTrip =
+            importedTrips.find((t) => t.id === resolvedTripId) || importedTrips[0];
+          const matchedCurrentStop = resolvedTrip?.stops.find(
+            (s) => s.id === selectedDealerId
+          );
           const nextStop =
-            primaryTrip?.stops.find((s) => s.status !== 'completed') || primaryTrip?.stops[0];
+            matchedCurrentStop ||
+            resolvedTrip?.stops.find((s) => s.status !== 'completed') ||
+            resolvedTrip?.stops[0];
           setSelectedDealerId(nextStop?.id || '');
         }}
         onApplyDriverMapping={applyDriverMappingToSession}
@@ -1304,6 +1520,8 @@ export default function App() {
             throw new Error('Silakan Sign in with Google terlebih dahulu.');
           }
           const saved = await savePrimarySheetConfig(cfg, googleUser);
+          manualSheetOverrideRef.current = false;
+          lastCloudSpreadsheetIdRef.current = saved.spreadsheetId;
           setCloudPrimarySheet(saved);
           setSheetConnection((prev) => ({
             ...saved,
@@ -1316,6 +1534,8 @@ export default function App() {
         }}
         onClearCloudPrimarySheet={async () => {
           await clearPrimarySheetConfig();
+          manualSheetOverrideRef.current = false;
+          lastCloudSpreadsheetIdRef.current = null;
           setCloudPrimarySheet(null);
         }}
         onNotify={showToast}
@@ -1344,8 +1564,8 @@ export default function App() {
       />
 
       {toastMessage && (
-        <div className="fixed bottom-20 sm:bottom-20 right-4 left-4 sm:left-auto sm:max-w-md z-[3000] bg-slate-900 text-white px-4 py-3 rounded-2xl shadow-xl border border-slate-700/80 flex items-center gap-2.5 text-xs sm:text-sm animate-in slide-in-from-bottom duration-200">
-          <span className="w-2.5 h-2.5 rounded-full bg-emerald-400 shrink-0" />
+        <div className="fixed bottom-20 sm:bottom-20 right-4 left-4 sm:left-auto sm:max-w-md z-[3000] bg-slate-900/88 backdrop-blur-xl text-white px-4 py-3 rounded-2xl shadow-[0_14px_36px_rgba(15,23,42,0.28)] border border-white/15 flex items-center gap-2.5 text-xs sm:text-sm animate-in slide-in-from-bottom duration-200">
+          <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
           <p className="font-semibold leading-snug">{toastMessage}</p>
         </div>
       )}

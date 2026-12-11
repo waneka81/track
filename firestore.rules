@@ -28,7 +28,10 @@ service cloud.firestore {
     }
 
     function isBootstrappedAdmin() {
-      return isVerifiedUser() && request.auth.token.email == 'waneka81@gmail.com';
+      return isVerifiedUser() && (
+        request.auth.token.email == 'damtracking@gmail.com' ||
+        request.auth.token.email == 'waneka81@gmail.com'
+      );
     }
 
     function isAdmin() {
@@ -58,6 +61,7 @@ service cloud.firestore {
           'unitSheet',
           'logSheet',
           'driverSheet',
+          'photoUploadWebAppUrl',
           'updatedByUid',
           'createdAt',
           'updatedAt'
@@ -76,6 +80,7 @@ service cloud.firestore {
         (!('unitSheet' in data) || (data.unitSheet is string && data.unitSheet.size() <= 120)) &&
         (!('logSheet' in data) || (data.logSheet is string && data.logSheet.size() <= 120)) &&
         (!('driverSheet' in data) || (data.driverSheet is string && data.driverSheet.size() <= 120)) &&
+        (!('photoUploadWebAppUrl' in data) || (data.photoUploadWebAppUrl is string && data.photoUploadWebAppUrl.size() <= 500 && data.photoUploadWebAppUrl.matches('^(|https://script\\.google\\.com/.+)$'))) &&
         data.updatedByUid is string &&
         isValidId(data.updatedByUid) &&
         data.updatedByUid == request.auth.uid &&
@@ -137,6 +142,7 @@ service cloud.firestore {
           'unitSheet',
           'logSheet',
           'driverSheet',
+          'photoUploadWebAppUrl',
           'updatedByUid',
           'updatedAt'
         ]) &&

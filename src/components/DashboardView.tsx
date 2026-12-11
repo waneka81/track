@@ -97,36 +97,26 @@ function getTripMetrics(targetTrip: DeliveryTrip) {
     !isAllDelivered &&
     (hasAnyStopStarted || targetTrip.originDepo.status === 'departed');
 
-  const statusBadge: {
+  const statusInfo: {
     label: 'Depart' | 'Intransit' | 'Delivered';
-    bgClass: string;
     textClass: string;
-    iconBgClass: string;
-    dotClass: string;
+    icon: 'delivered' | 'transit' | 'depart';
   } = isAllDelivered
     ? {
         label: 'Delivered',
-        bgClass: 'bg-emerald-50/90 border border-emerald-200/80',
-        textClass: 'text-emerald-800',
-        iconBgClass: 'bg-emerald-700 text-white',
-        dotClass: 'bg-emerald-600',
+        textClass: 'text-emerald-700',
+        icon: 'delivered',
       }
     : isInTransit
     ? {
         label: 'Intransit',
-        bgClass: 'bg-sky-50/90 border border-sky-200/80',
-        textClass: 'text-sky-800',
-        iconBgClass: 'bg-sky-700 text-white',
-        dotClass: 'bg-sky-600',
+        textClass: 'text-sky-700',
+        icon: 'transit',
       }
     : {
         label: 'Depart',
-        bgClass: isDeparted
-          ? 'bg-amber-50/90 border border-amber-200/80'
-          : 'bg-slate-100 border border-slate-200/80',
-        textClass: isDeparted ? 'text-amber-800' : 'text-slate-700',
-        iconBgClass: isDeparted ? 'bg-amber-600 text-white' : 'bg-slate-500 text-white',
-        dotClass: isDeparted ? 'bg-amber-600' : 'bg-slate-500',
+        textClass: isDeparted ? 'text-amber-700' : 'text-slate-600',
+        icon: 'depart',
       };
 
   return {
@@ -137,62 +127,74 @@ function getTripMetrics(targetTrip: DeliveryTrip) {
     isAllDelivered,
     isDeparted,
     isInTransit,
-    statusBadge,
+    statusInfo,
   };
 }
 
 const TRIP_CARD_THEMES = [
   {
-    // Trip 1: Cool Architectural Slate
-    sectionBg: 'bg-[#F0F3F7] border-slate-200/90',
-    headerBorder: 'border-slate-200/90',
-    tripBadge: 'bg-slate-800 text-white',
-    jumpPill: 'bg-white hover:bg-slate-100 border-slate-200 text-slate-800',
-    progressCard: 'bg-white border-slate-200/85',
-    warehouseCard: 'bg-[#E6ECF3] border-slate-300/75',
-    warehouseDivider: 'border-slate-300/65',
-    warehouseUnitBox: 'bg-white border-slate-200/90',
-    dealerCard: 'bg-white border-slate-200/85 hover:border-slate-400',
-    dealerCardActive: 'bg-[#F8FAFD] border-slate-500 ring-1 ring-slate-200',
+    sectionBg:
+      'bg-white/55 backdrop-blur-xl border-white/80 shadow-[0_8px_28px_rgba(15,23,42,0.055)]',
+    headerBorder: 'border-slate-200/60',
+    tripTag: 'text-slate-900',
+    progressCard:
+      'bg-white/70 backdrop-blur-xl border-white/85 shadow-[0_6px_22px_rgba(15,23,42,0.045)]',
+    warehouseCard:
+      'bg-sky-50/55 backdrop-blur-xl border-white/85 shadow-[0_6px_22px_rgba(15,23,42,0.045)]',
+    warehouseDivider: 'border-slate-300/45',
+    warehouseUnitBox: 'bg-white/75 backdrop-blur-md border-white/90',
+    dealerCard:
+      'bg-white/70 backdrop-blur-xl border-white/85 hover:bg-white/88 hover:border-sky-300/80',
+    dealerCardActive:
+      'bg-white/88 backdrop-blur-xl border-sky-400/80 ring-1 ring-sky-200/70',
   },
   {
-    // Trip 2: Warm Architectural Stone
-    sectionBg: 'bg-[#F4F2EE] border-stone-200/90',
-    headerBorder: 'border-stone-200/90',
-    tripBadge: 'bg-stone-700 text-white',
-    jumpPill: 'bg-[#FAF9F6] hover:bg-stone-100 border-stone-200 text-stone-800',
-    progressCard: 'bg-[#FCFBF9] border-stone-200/85',
-    warehouseCard: 'bg-[#EBE7DF] border-stone-300/75',
-    warehouseDivider: 'border-stone-300/65',
-    warehouseUnitBox: 'bg-white border-stone-200/90',
-    dealerCard: 'bg-white border-stone-200/85 hover:border-stone-400',
-    dealerCardActive: 'bg-[#FAF9F5] border-stone-500 ring-1 ring-stone-200',
+    sectionBg:
+      'bg-[#FAF8F4]/58 backdrop-blur-xl border-white/80 shadow-[0_8px_28px_rgba(15,23,42,0.055)]',
+    headerBorder: 'border-stone-200/60',
+    tripTag: 'text-stone-900',
+    progressCard:
+      'bg-white/72 backdrop-blur-xl border-white/85 shadow-[0_6px_22px_rgba(15,23,42,0.045)]',
+    warehouseCard:
+      'bg-amber-50/45 backdrop-blur-xl border-white/85 shadow-[0_6px_22px_rgba(15,23,42,0.045)]',
+    warehouseDivider: 'border-stone-300/45',
+    warehouseUnitBox: 'bg-white/75 backdrop-blur-md border-white/90',
+    dealerCard:
+      'bg-white/70 backdrop-blur-xl border-white/85 hover:bg-white/88 hover:border-stone-300',
+    dealerCardActive:
+      'bg-white/88 backdrop-blur-xl border-stone-400/80 ring-1 ring-stone-200/70',
   },
   {
-    // Trip 3: Mineral Sage-Gray
-    sectionBg: 'bg-[#EFF4F2] border-[#D8E1DC]',
-    headerBorder: 'border-[#D8E1DC]',
-    tripBadge: 'bg-[#2E433B] text-white',
-    jumpPill: 'bg-[#F7FAF8] hover:bg-[#EAF0ED] border-[#D2DDD7] text-[#22332C]',
-    progressCard: 'bg-[#FAFCFB] border-[#D8E1DC]',
-    warehouseCard: 'bg-[#E3EBE7] border-[#CBD7D1]',
-    warehouseDivider: 'border-[#CBD7D1]',
-    warehouseUnitBox: 'bg-white border-[#D2DDD7]',
-    dealerCard: 'bg-white border-[#D8E1DC] hover:border-[#768F83]',
-    dealerCardActive: 'bg-[#F6FAF8] border-[#456357] ring-1 ring-[#D2E0D9]',
+    sectionBg:
+      'bg-[#F1F8F5]/58 backdrop-blur-xl border-white/80 shadow-[0_8px_28px_rgba(15,23,42,0.055)]',
+    headerBorder: 'border-emerald-200/50',
+    tripTag: 'text-emerald-950',
+    progressCard:
+      'bg-white/72 backdrop-blur-xl border-white/85 shadow-[0_6px_22px_rgba(15,23,42,0.045)]',
+    warehouseCard:
+      'bg-emerald-50/45 backdrop-blur-xl border-white/85 shadow-[0_6px_22px_rgba(15,23,42,0.045)]',
+    warehouseDivider: 'border-emerald-200/55',
+    warehouseUnitBox: 'bg-white/75 backdrop-blur-md border-white/90',
+    dealerCard:
+      'bg-white/70 backdrop-blur-xl border-white/85 hover:bg-white/88 hover:border-emerald-300/80',
+    dealerCardActive:
+      'bg-white/88 backdrop-blur-xl border-emerald-400/80 ring-1 ring-emerald-200/70',
   },
   {
-    // Trip 4: Dusk Indigo-Slate
-    sectionBg: 'bg-[#F1F2F6] border-[#DCDFE9]',
-    headerBorder: 'border-[#DCDFE9]',
-    tripBadge: 'bg-[#343A50] text-white',
-    jumpPill: 'bg-[#F8F9FB] hover:bg-[#ECEEF4] border-[#D5D9E5] text-[#262B3D]',
-    progressCard: 'bg-[#FAFBFC] border-[#DCDFE9]',
-    warehouseCard: 'bg-[#E6E8F0] border-[#D0D4E2]',
-    warehouseDivider: 'border-[#D0D4E2]',
-    warehouseUnitBox: 'bg-white border-[#D5D9E5]',
-    dealerCard: 'bg-white border-[#DCDFE9] hover:border-[#757C99]',
-    dealerCardActive: 'bg-[#F7F8FC] border-[#474F6E] ring-1 ring-[#D7DBE9]',
+    sectionBg:
+      'bg-[#F2F4FA]/58 backdrop-blur-xl border-white/80 shadow-[0_8px_28px_rgba(15,23,42,0.055)]',
+    headerBorder: 'border-indigo-200/50',
+    tripTag: 'text-indigo-950',
+    progressCard:
+      'bg-white/72 backdrop-blur-xl border-white/85 shadow-[0_6px_22px_rgba(15,23,42,0.045)]',
+    warehouseCard:
+      'bg-indigo-50/45 backdrop-blur-xl border-white/85 shadow-[0_6px_22px_rgba(15,23,42,0.045)]',
+    warehouseDivider: 'border-indigo-200/55',
+    warehouseUnitBox: 'bg-white/75 backdrop-blur-md border-white/90',
+    dealerCard:
+      'bg-white/70 backdrop-blur-xl border-white/85 hover:bg-white/88 hover:border-indigo-300/80',
+    dealerCardActive:
+      'bg-white/88 backdrop-blur-xl border-indigo-400/80 ring-1 ring-indigo-200/70',
   },
 ] as const;
 
@@ -254,7 +256,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         label: 'Tarik Sheet',
         title: 'Hubungkan & Tarik Data Google Sheet',
         colorClass:
-          'bg-emerald-700 hover:bg-emerald-800 active:bg-emerald-900 text-white border-emerald-700',
+          'bg-emerald-700/95 hover:bg-emerald-800 text-white border-emerald-500/40 shadow-[0_6px_16px_rgba(4,120,87,0.28)]',
         icon: <FileSpreadsheet className="w-4 h-4 sm:w-4.5 sm:h-4.5 shrink-0" />,
         onClick: onOpenSheetsSync,
       };
@@ -266,10 +268,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
     if (!activeWorkflowTrip) {
       return {
-        label: 'Trip Selesai',
+        label: 'Selesai',
         title: 'Semua pengiriman selesai — Lihat Rekap Pengiriman',
         colorClass:
-          'bg-emerald-700 hover:bg-emerald-800 active:bg-emerald-900 text-white border-emerald-700',
+          'bg-emerald-700/95 hover:bg-emerald-800 text-white border-emerald-500/40 shadow-[0_6px_16px_rgba(4,120,87,0.28)]',
         icon: <Check className="w-4 h-4 sm:w-4.5 sm:h-4.5 shrink-0" strokeWidth={2.75} />,
         onClick: onOpenDriverProfile,
       };
@@ -284,7 +286,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           ? `Check Out Gudang ${formatCleanWarehouseName(activeWorkflowTrip.originDepo.name) || activeWorkflowTrip.originDepo.name}`
           : 'Check Out Keberangkatan Gudang',
         colorClass:
-          'bg-[#B91C24] hover:bg-[#9E161D] active:bg-[#841218] text-white border-[#B91C24]',
+          'bg-[#B91C24] hover:bg-[#9E161D] text-white border-white/30 shadow-[0_6px_16px_rgba(185,28,36,0.3)]',
         icon: <CheckCircle2 className="w-4 h-4 sm:w-4.5 sm:h-4.5 shrink-0" />,
         onClick: () => onOpenWarehouseCheckout(activeWorkflowTrip.id),
       };
@@ -306,12 +308,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       label: 'Serah Terima',
       title: `Lanjut Serah Terima Titik #${(nextStopIdx >= 0 ? nextStopIdx : 0) + 1}: ${nextStop.dealerName}`,
       colorClass:
-        'bg-sky-700 hover:bg-sky-800 active:bg-sky-900 text-white border-sky-700',
+        'bg-sky-700/95 hover:bg-sky-800 text-white border-sky-400/40 shadow-[0_6px_16px_rgba(3,105,161,0.28)]',
       icon: <ClipboardCheck className="w-4 h-4 sm:w-4.5 sm:h-4.5 shrink-0" />,
       onClick: () => onSelectDealer(nextStop, activeWorkflowTrip.id),
     };
   })();
-
 
   const renderProgressBlock = (
     metrics: ReturnType<typeof getTripMetrics>,
@@ -325,9 +326,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     const progressDotIndices = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9];
 
     return (
-      <div className={`w-full rounded-2xl shadow-[0_2px_10px_rgba(15,23,42,0.04)] border px-3.5 py-2 ${tripTheme.progressCard}`}>
+      <div className={`w-full rounded-2xl border px-3.5 py-2.5 ${tripTheme.progressCard}`}>
         <div className="relative">
-          {/* Round-dot connector track between checkpoint 1 & 2 */}
+          {/* Connector track 1 -> 2 */}
           <div
             className="absolute top-[7.5px] left-[calc(16.666%+12px)] right-[calc(50%+12px)] flex items-center justify-between pointer-events-none"
             aria-hidden="true"
@@ -338,17 +339,17 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   ? 'bg-emerald-600'
                   : step1Done && dotIdx < 5
                   ? 'bg-amber-500'
-                  : 'bg-slate-300';
+                  : 'bg-slate-300/85';
               return (
                 <span
                   key={dotIdx}
-                  className={`w-[3px] h-[3px] rounded-full shrink-0 transition-colors duration-300 ${dotColor}`}
+                  className={`w-[3px] h-[3px] rounded-full shrink-0 transition-colors duration-200 ${dotColor}`}
                 />
               );
             })}
           </div>
 
-          {/* Round-dot connector track between checkpoint 2 & 3 */}
+          {/* Connector track 2 -> 3 */}
           <div
             className="absolute top-[7.5px] left-[calc(50%+12px)] right-[calc(16.666%+12px)] flex items-center justify-between pointer-events-none"
             aria-hidden="true"
@@ -358,11 +359,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 ? 'bg-emerald-600'
                 : step2Active && dotIdx < 5
                 ? 'bg-sky-600'
-                : 'bg-slate-300';
+                : 'bg-slate-300/85';
               return (
                 <span
                   key={dotIdx}
-                  className={`w-[3px] h-[3px] rounded-full shrink-0 transition-colors duration-300 ${dotColor}`}
+                  className={`w-[3px] h-[3px] rounded-full shrink-0 transition-colors duration-200 ${dotColor}`}
                 />
               );
             })}
@@ -377,7 +378,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     ? step3Done || step2Active
                       ? 'bg-emerald-700 text-white'
                       : 'bg-amber-600 text-white ring-[3px] ring-amber-100'
-                    : 'bg-slate-200 text-slate-400'
+                    : 'bg-slate-200/85 text-slate-400'
                 }`}
               >
                 {step1Done ? (
@@ -388,9 +389,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               </div>
               <span
                 className={`mt-1 text-xs leading-tight ${
-                  step1Done
-                    ? 'font-bold text-slate-900'
-                    : 'font-semibold text-slate-500'
+                  step1Done ? 'font-bold text-slate-900' : 'font-semibold text-slate-500'
                 }`}
               >
                 Departed
@@ -405,7 +404,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     ? 'bg-emerald-700 text-white'
                     : step2Active
                     ? 'bg-sky-700 text-white ring-[3px] ring-sky-100'
-                    : 'bg-slate-200 text-slate-500'
+                    : 'bg-slate-200/85 text-slate-500'
                 }`}
               >
                 {step2Done ? (
@@ -435,7 +434,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 className={`w-[18px] h-[18px] rounded-full flex items-center justify-center transition-colors ${
                   step3Done
                     ? 'bg-emerald-700 text-white ring-[3px] ring-emerald-100'
-                    : 'bg-slate-200 text-slate-500'
+                    : 'bg-slate-200/85 text-slate-500'
                 }`}
               >
                 {step3Done ? (
@@ -446,9 +445,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               </div>
               <span
                 className={`mt-1 text-xs leading-tight ${
-                  step3Done
-                    ? 'font-bold text-slate-900'
-                    : 'font-semibold text-slate-500'
+                  step3Done ? 'font-bold text-slate-900' : 'font-semibold text-slate-500'
                 }`}
               >
                 Delivered
@@ -481,15 +478,14 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         : targetTrip.originDepo.departureTime || '-';
 
     return (
-      <div className={`rounded-2xl shadow-[0_2px_10px_rgba(15,23,42,0.04)] border p-3 sm:p-3.5 space-y-2.5 ${tripTheme.warehouseCard}`}>
-        {/* Top Row: Warehouse Icon, Code/Name & Unit Summary Box */}
+      <div className={`rounded-2xl border p-3.5 space-y-2.5 ${tripTheme.warehouseCard}`}>
         <div className="flex items-center justify-between gap-2.5">
           <div className="flex items-center gap-2.5 min-w-0">
             <div
-              className={`w-7.5 h-7.5 rounded-full flex items-center justify-center shrink-0 shadow-xs transition-colors ${
+              className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 transition-colors ${
                 metrics.isDeparted
                   ? 'bg-emerald-700 text-white'
-                  : 'bg-slate-700 text-white'
+                  : 'bg-slate-800 text-white'
               }`}
             >
               <Truck className="w-3.5 h-3.5" strokeWidth={2.1} />
@@ -505,7 +501,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             </div>
           </div>
 
-          <div className={`border rounded-xl px-2.5 py-1.5 inline-flex items-center gap-1.5 shrink-0 ${tripTheme.warehouseUnitBox}`}>
+          <div
+            className={`border rounded-xl px-2.5 py-1.5 inline-flex items-center gap-1.5 shrink-0 ${tripTheme.warehouseUnitBox}`}
+          >
             <Motorbike className="w-3.5 h-3.5 text-slate-600 shrink-0" />
             <span className="text-xs sm:text-sm font-bold text-slate-900 tabular-nums whitespace-nowrap">
               {targetTrip.actualLoad} Unit
@@ -513,13 +511,14 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </div>
         </div>
 
-        {/* Bottom Row: Departure Date/Time & Check Out Button */}
-        <div className={`pt-2 border-t flex items-center justify-between gap-2 text-[11px] sm:text-xs text-slate-700 ${tripTheme.warehouseDivider}`}>
-          <div className="inline-flex items-center gap-1.5 min-w-0 flex-1 overflow-hidden">
-            <Calendar className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+        <div
+          className={`pt-2.5 border-t flex items-center justify-between gap-1.5 sm:gap-2 text-[11px] sm:text-xs text-slate-700 ${tripTheme.warehouseDivider}`}
+        >
+          <div className="inline-flex items-center gap-1 min-w-0 flex-1 overflow-hidden">
+            <Calendar className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-slate-500 shrink-0" />
             <span className="text-slate-600 font-medium shrink-0">Departed:</span>
             <span
-              className={`font-bold tabular-nums truncate ${
+              className={`font-bold tabular-nums truncate min-w-0 ${
                 metrics.isDeparted ? 'text-slate-900' : 'text-slate-700'
               }`}
               title={departureInfoText}
@@ -529,35 +528,34 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </div>
 
           {metrics.hasStops && (
-            <button
-              type="button"
-              onClick={() => onOpenWarehouseCheckout(targetTrip.id)}
-              className={`px-2.5 py-1.5 sm:px-3 rounded-xl text-white text-[11px] sm:text-xs font-semibold transition-colors cursor-pointer inline-flex items-center justify-center gap-1.5 shadow-xs whitespace-nowrap shrink-0 ${
-                metrics.isDeparted
-                  ? 'bg-emerald-700 hover:bg-emerald-800 active:bg-emerald-900'
-                  : 'bg-[#B91C24] hover:bg-[#9E161D] active:bg-[#841218]'
-              }`}
-            >
-              <CheckCircle2 className="w-3.5 h-3.5 text-white shrink-0" />
-              <span>Check Out</span>
-            </button>
+            <div className="flex items-center gap-1.5 shrink-0">
+              {showResetBtn && (
+                <button
+                  type="button"
+                  onClick={() => onResetSimulation?.(targetTrip.id)}
+                  title="Reset status & check out untuk simulasi ulang"
+                  aria-label="Reset status & check out"
+                  className="w-8 h-8 rounded-full border border-white/90 bg-white/80 hover:bg-white text-slate-600 hover:text-slate-900 transition-colors cursor-pointer inline-flex items-center justify-center shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-500"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => onOpenWarehouseCheckout(targetTrip.id)}
+                className={`px-3 py-1.5 rounded-xl text-white text-[11px] sm:text-xs font-bold transition-colors cursor-pointer inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-1 ${
+                  metrics.isDeparted
+                    ? 'bg-emerald-700 hover:bg-emerald-800 focus-visible:ring-emerald-700'
+                    : 'bg-[#B91C24] hover:bg-[#9E161D] focus-visible:ring-[#B91C24]'
+                }`}
+              >
+                <CheckCircle2 className="w-3.5 h-3.5 text-white shrink-0" />
+                <span>Check Out</span>
+              </button>
+            </div>
           )}
         </div>
-
-        {/* Admin-Only Reset Action */}
-        {metrics.hasStops && showResetBtn && (
-          <div className="flex items-center justify-end pt-0.5">
-            <button
-              type="button"
-              onClick={() => onResetSimulation?.(targetTrip.id)}
-              title="Reset status & check out untuk simulasi ulang"
-              className="w-full min-h-[38px] px-3 py-1.5 rounded-xl border border-slate-300/80 bg-white hover:bg-slate-50 active:bg-slate-100 text-slate-700 text-xs font-semibold transition-colors cursor-pointer inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
-            >
-              <RotateCcw className="w-3.5 h-3.5 text-slate-500" />
-              <span>Reset</span>
-            </button>
-          </div>
-        )}
       </div>
     );
   };
@@ -567,7 +565,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     metrics: ReturnType<typeof getTripMetrics>,
     tripTheme: TripCardTheme
   ) => (
-    <div className="space-y-2">
+    <div className="space-y-2.5">
       <div className="flex items-center justify-between px-0.5">
         <h2 className="text-base sm:text-lg font-bold text-slate-900 tracking-tight">
           Stop Dealer
@@ -585,15 +583,15 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       </div>
 
       {targetTrip.stops.length === 0 ? (
-        <div className="bg-white rounded-2xl border border-dashed border-slate-300 p-6 sm:p-8 text-center space-y-3 shadow-xs">
-          <div className="w-12 h-12 rounded-full bg-emerald-50 text-emerald-700 flex items-center justify-center mx-auto">
+        <div className="glass-panel rounded-2xl border border-dashed border-slate-300/90 p-6 sm:p-8 text-center space-y-3">
+          <div className="w-12 h-12 rounded-2xl bg-emerald-500/12 border border-emerald-500/20 text-emerald-700 flex items-center justify-center mx-auto">
             <FileSpreadsheet className="w-6 h-6" />
           </div>
           <div className="space-y-1">
             <h3 className="font-bold text-slate-900 text-sm sm:text-base">
               Belum Ada Data Pengiriman dari Google Sheet
             </h3>
-            <p className="text-xs sm:text-sm text-slate-500 max-w-md mx-auto leading-relaxed">
+            <p className="text-xs sm:text-sm text-slate-600 max-w-md mx-auto leading-relaxed">
               Hubungkan dan tarik jadwal pengiriman dari Google Sheet untuk mulai memantau rute dealer.
             </p>
           </div>
@@ -601,7 +599,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             <button
               type="button"
               onClick={onOpenSheetsSync}
-              className="inline-flex items-center gap-2 px-4 py-2.5 bg-emerald-700 hover:bg-emerald-800 text-white font-semibold text-xs sm:text-sm rounded-xl shadow-xs cursor-pointer transition-colors"
+              className="inline-flex items-center gap-2 min-h-[44px] px-4 py-2.5 bg-emerald-700 hover:bg-emerald-800 text-white font-semibold text-xs sm:text-sm rounded-xl cursor-pointer transition-colors"
             >
               <FileSpreadsheet className="w-4 h-4" />
               <span>Hubungkan &amp; Tarik Data Google Sheet</span>
@@ -621,22 +619,22 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               ? 'bg-sky-700 text-white'
               : 'bg-slate-600 text-white';
 
-            const lineColor = isCompleted ? 'bg-emerald-300/80' : 'bg-slate-300/80';
+            const lineColor = isCompleted ? 'bg-emerald-400/75' : 'bg-slate-300/80';
 
             const cardSurface = isInTransitStop
               ? tripTheme.dealerCardActive
               : tripTheme.dealerCard;
 
-            let badgeBg = 'bg-slate-100 text-slate-700 border border-slate-200/80';
+            let statusTextClass = 'text-slate-600';
             let StatusIcon = Clock;
             let statusLabel = 'Waiting';
 
             if (isCompleted) {
-              badgeBg = 'bg-emerald-50 text-emerald-800 border border-emerald-200/80';
+              statusTextClass = 'text-emerald-700';
               StatusIcon = CheckCircle2;
               statusLabel = 'Selesai';
             } else if (isInTransitStop) {
-              badgeBg = 'bg-sky-50 text-sky-800 border border-sky-200/80';
+              statusTextClass = 'text-sky-700';
               StatusIcon = Truck;
               statusLabel = 'Intransit';
             }
@@ -663,7 +661,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   )}
 
                   <div
-                    className={`relative z-10 w-[18px] h-[18px] rounded-full flex items-center justify-center font-bold text-[10px] leading-none shadow-xs shrink-0 select-none ${circleBg}`}
+                    className={`relative z-10 w-[18px] h-[18px] rounded-full flex items-center justify-center font-bold text-[10px] leading-none shrink-0 select-none ${circleBg}`}
                   >
                     {isCompleted ? (
                       <Check className="w-[11px] h-[11px]" strokeWidth={3} />
@@ -673,18 +671,19 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   </div>
                 </div>
 
-                {/* Right Dealer Card */}
-                <div
+                {/* Right Dealer Frosted Glass Card */}
+                <button
+                  type="button"
                   onClick={() => onSelectDealer(stop, targetTrip.id)}
-                  className={`flex-1 min-w-0 w-full min-h-[66px] rounded-xl sm:rounded-2xl border px-3 py-2.5 shadow-[0_1px_4px_rgba(15,23,42,0.03)] hover:shadow-sm transition-all cursor-pointer flex flex-col justify-between gap-1.5 ${cardSurface}`}
+                  className={`flex-1 min-w-0 w-full min-h-[66px] text-left rounded-2xl border px-3.5 py-2.5 shadow-[0_4px_16px_rgba(15,23,42,0.04)] hover:shadow-[0_8px_24px_rgba(15,23,42,0.08)] transition-all duration-150 cursor-pointer flex flex-col justify-between gap-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#B91C24] ${cardSurface}`}
                 >
-                  <div className="flex items-center justify-between gap-2 min-w-0">
-                    <div
-                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold shrink-0 ${badgeBg}`}
+                  <div className="flex items-center justify-between gap-2 w-full min-w-0">
+                    <span
+                      className={`inline-flex items-center gap-1 text-xs font-bold shrink-0 ${statusTextClass}`}
                     >
-                      <StatusIcon className="w-3 h-3" />
+                      <StatusIcon className="w-3.5 h-3.5 shrink-0" />
                       <span>{statusLabel}</span>
-                    </div>
+                    </span>
 
                     <div className="flex items-center gap-1 text-[13px] sm:text-sm font-bold text-slate-800 shrink-0 tabular-nums">
                       <Motorbike className="w-3.5 h-3.5 text-slate-500" />
@@ -696,6 +695,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     <div className="min-w-0 flex items-center gap-1.5 flex-1 overflow-hidden">
                       <span className="font-mono font-semibold text-xs sm:text-[13px] text-slate-500 shrink-0 tracking-tight">
                         {stop.dealerCode}
+                      </span>
+                      <span className="text-slate-300 text-xs shrink-0" aria-hidden="true">
+                        ·
                       </span>
                       <h3
                         className="font-bold text-slate-900 text-[13px] sm:text-sm truncate min-w-0 group-hover:text-[#B91C24] transition-colors"
@@ -712,7 +714,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
                     <ChevronRight className="w-4 h-4 text-slate-400 group-hover:text-[#B91C24] group-hover:translate-x-0.5 transition-all shrink-0" />
                   </div>
-                </div>
+                </button>
               </div>
             );
           })}
@@ -734,7 +736,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         <section
           key={targetTrip.id}
           id={`trip-section-${targetTrip.id}`}
-          className="grid grid-cols-1 lg:grid-cols-12 gap-2.5 lg:gap-4 items-start"
+          className="grid grid-cols-1 lg:grid-cols-12 gap-3 lg:gap-4 items-start"
         >
           <div className="lg:col-span-5 space-y-2.5">
             {renderProgressBlock(metrics, tripTheme)}
@@ -751,31 +753,42 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       <section
         key={targetTrip.id}
         id={`trip-section-${targetTrip.id}`}
-        className={`rounded-2xl border p-2.5 sm:p-3.5 space-y-2.5 shadow-xs ${tripTheme.sectionBg}`}
+        className={`rounded-3xl border p-3 sm:p-4 space-y-3 ${tripTheme.sectionBg}`}
       >
-        <div className={`flex items-center justify-between gap-2 pb-2 border-b min-w-0 flex-nowrap ${tripTheme.headerBorder}`}>
-          <div className="flex items-center gap-2 min-w-0 flex-1 flex-nowrap overflow-hidden">
-            <span className={`inline-flex items-center px-2.5 sm:px-3 py-0.5 sm:py-1 rounded-lg sm:rounded-xl text-[11px] sm:text-xs font-extrabold tracking-tight shrink-0 whitespace-nowrap ${tripTheme.tripBadge}`}>
+        <div
+          className={`flex items-center justify-between gap-2 pb-2.5 border-b min-w-0 flex-nowrap ${tripTheme.headerBorder}`}
+        >
+          <div className="flex items-center gap-2 min-w-0 flex-1 flex-nowrap overflow-hidden text-xs sm:text-sm">
+            <span className={`font-extrabold tracking-tight shrink-0 whitespace-nowrap ${tripTheme.tripTag}`}>
               Trip {tripIndex + 1}
             </span>
             {targetTrip.date && (
-              <span className="text-[11px] sm:text-xs font-semibold text-slate-700 whitespace-nowrap shrink-0 tabular-nums">
-                {formatTripDate(targetTrip.date).dateOnly}
-              </span>
+              <>
+                <span className="text-slate-300 shrink-0" aria-hidden="true">·</span>
+                <span className="text-xs font-semibold text-slate-600 whitespace-nowrap shrink-0 tabular-nums">
+                  {formatTripDate(targetTrip.date).dateOnly}
+                </span>
+              </>
             )}
           </div>
 
           <div className="flex items-center shrink-0">
             <span
-              className={`inline-flex items-center gap-1 sm:gap-1.5 px-2 sm:px-2.5 py-0.5 rounded-full text-[11px] sm:text-xs font-bold whitespace-nowrap shrink-0 ${metrics.statusBadge.bgClass} ${metrics.statusBadge.textClass}`}
+              className={`inline-flex items-center gap-1.5 text-xs font-bold whitespace-nowrap shrink-0 ${metrics.statusInfo.textClass}`}
             >
-              <span className={`w-1.5 h-1.5 sm:w-2 sm:h-2 rounded-full shrink-0 ${metrics.statusBadge.dotClass}`} />
-              <span>{metrics.statusBadge.label}</span>
+              {metrics.statusInfo.icon === 'delivered' ? (
+                <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+              ) : metrics.statusInfo.icon === 'transit' ? (
+                <Truck className="w-3.5 h-3.5 shrink-0" />
+              ) : (
+                <Clock className="w-3.5 h-3.5 shrink-0" />
+              )}
+              <span>{metrics.statusInfo.label}</span>
             </span>
           </div>
         </div>
 
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-2.5 lg:gap-4 items-start">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 lg:gap-4 items-start">
           <div className="lg:col-span-5 space-y-2.5">
             {renderProgressBlock(metrics, tripTheme)}
             {renderWarehouseCard(targetTrip, metrics, tripTheme)}
@@ -789,11 +802,15 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   };
 
   return (
-    <div className="w-full flex-1 min-h-0 overflow-y-auto bg-[#F4F5F7]">
-      {/* Seamless Crimson Date & Time Strip Connected to Header */}
-      <div className="w-full bg-gradient-to-r from-[#B91C24] via-[#AC1820] to-[#98131A] pt-0.5 pb-6 px-3 sm:px-6">
-        <div className="w-full max-w-6xl mx-auto flex justify-center">
-          <div className="inline-flex items-center justify-center gap-2.5 px-3 py-1 rounded-xl bg-black/15 border border-white/10 text-white text-xs font-medium whitespace-nowrap">
+    <div className="w-full flex-1 min-h-0 overflow-y-auto">
+      {/* Frosted Crimson Date & Time Strip */}
+      <div className="w-full glass-header-bar pt-1 pb-6 px-3 sm:px-6 relative overflow-hidden">
+        <div
+          className="pointer-events-none absolute -top-10 right-12 w-44 h-44 rounded-full bg-white/10 blur-2xl"
+          aria-hidden="true"
+        />
+        <div className="w-full max-w-6xl mx-auto flex justify-center relative z-10">
+          <div className="inline-flex items-center justify-center gap-2.5 px-3.5 py-1 rounded-xl bg-slate-950/20 backdrop-blur-md border border-white/20 text-white text-xs font-medium whitespace-nowrap">
             <span className="inline-flex items-center gap-1.5">
               <Calendar className="w-3.5 h-3.5 text-white/85 shrink-0" />
               <span className="sm:hidden">{formattedDate.short}</span>
@@ -809,14 +826,14 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       </div>
 
       {/* Main Content Overlapping Curved Band */}
-      <div className="w-full max-w-6xl mx-auto px-3 sm:px-5 -mt-4 pb-4 space-y-2.5">
-        {/* Driver Identity Card */}
-        <div className="bg-white rounded-2xl shadow-[0_2px_10px_rgba(15,23,42,0.05)] border border-slate-200/85 px-3 py-2.5 sm:px-4 sm:py-3 flex items-center justify-between gap-2 sm:gap-2.5">
-          <div className="flex items-center gap-2 sm:gap-2.5 min-w-0 flex-1">
+      <div className="w-full max-w-6xl mx-auto px-3 sm:px-5 -mt-4 pb-6 space-y-3 relative z-10">
+        {/* Driver Identity Frosted Glass Card */}
+        <div className="glass-panel-strong rounded-2xl px-3.5 py-3 sm:px-4 sm:py-3.5 flex items-center justify-between gap-2.5">
+          <div className="flex items-center gap-2.5 sm:gap-3 min-w-0 flex-1">
             <button
               type="button"
               onClick={onOpenDriverProfile}
-              className="w-10 h-10 sm:w-11 sm:h-11 rounded-full overflow-hidden shrink-0 cursor-pointer shadow-xs hover:opacity-90 transition-opacity bg-slate-800 text-white font-display font-bold text-base flex items-center justify-center"
+              className="w-10 h-10 sm:w-11 sm:h-11 rounded-full overflow-hidden shrink-0 cursor-pointer hover:opacity-90 transition-opacity bg-slate-800 text-white font-display font-bold text-base flex items-center justify-center border-2 border-white shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#B91C24]"
               title="Lihat Profil Pengemudi"
             >
               {trip.driverPhotoUrl ? (
@@ -837,23 +854,20 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 <button
                   type="button"
                   onClick={onOpenDriverProfile}
-                  className="not-italic font-bold text-slate-900 hover:text-[#B91C24] active:text-[#98131A] transition-colors cursor-pointer inline p-0 m-0 bg-transparent text-left"
+                  className="not-italic font-bold text-slate-900 hover:text-[#B91C24] transition-colors cursor-pointer inline p-0 m-0 bg-transparent text-left"
                   title="Lihat Profil Pengemudi"
                 >
                   {trip.driverName}
                 </button>
               </h1>
-              <div className="flex items-center gap-1.5 min-w-0 flex-nowrap overflow-hidden">
-                <span className="font-mono font-semibold text-slate-800 bg-slate-100 border border-slate-200/80 px-1.5 py-0.5 rounded-md text-[11px] sm:text-xs shrink-0 whitespace-nowrap leading-snug">
+              <div className="flex items-center gap-1.5 min-w-0 flex-nowrap overflow-hidden text-[11px] sm:text-xs text-slate-600">
+                <span className="font-mono font-bold text-slate-800 shrink-0 whitespace-nowrap tabular-nums">
                   {trip.vehiclePlate}
                 </span>
-                <span className="text-slate-300 text-[11px] sm:text-xs shrink-0" aria-hidden="true">
-                  |
+                <span className="text-slate-300 shrink-0" aria-hidden="true">
+                  ·
                 </span>
-                <span
-                  className="text-[11px] sm:text-xs text-slate-600 font-medium truncate min-w-0 flex-1"
-                  title={trip.expeditionName}
-                >
+                <span className="font-medium truncate min-w-0 flex-1" title={trip.expeditionName}>
                   {trip.expeditionName}
                 </span>
               </div>
@@ -865,7 +879,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             onClick={nextGuidedAction.onClick}
             title={nextGuidedAction.title}
             aria-label={`Action berikutnya: ${nextGuidedAction.label}`}
-            className={`w-11 h-11 sm:w-12 sm:h-12 rounded-full shrink-0 inline-flex flex-col items-center justify-center gap-0.5 border shadow-xs transition-all cursor-pointer active:scale-95 ${nextGuidedAction.colorClass}`}
+            className={`w-11 h-11 sm:w-12 sm:h-12 rounded-full shrink-0 inline-flex flex-col items-center justify-center gap-0.5 border transition-all cursor-pointer active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-1 ${nextGuidedAction.colorClass}`}
           >
             {nextGuidedAction.icon}
             <span className="text-[9px] sm:text-[10px] font-bold leading-none tracking-tight">
@@ -875,7 +889,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         </div>
 
         {/* Trip Content Sections */}
-        <div className={hasMultipleTrips ? 'space-y-2.5 sm:space-y-3' : ''}>
+        <div className={hasMultipleTrips ? 'space-y-3' : ''}>
           {tripsToRender.map((t, idx) => renderTripSection(t, idx, hasMultipleTrips))}
         </div>
       </div>

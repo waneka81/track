@@ -8,6 +8,7 @@ import {
 } from 'firebase/auth';
 import { getFirestore } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
+import { clearDrivePhotoFolderCache } from './googleSheetsApi';
 
 export const SCOPES = [
   'https://www.googleapis.com/auth/spreadsheets',
@@ -20,11 +21,15 @@ export const auth = getAuth(app);
 const firestoreDbId = (firebaseConfig as { firestoreDatabaseId?: string }).firestoreDatabaseId;
 export const db = firestoreDbId ? getFirestore(app, firestoreDbId) : getFirestore(app);
 
-const provider = new GoogleAuthProvider();
-SCOPES.forEach((scope) => provider.addScope(scope));
-provider.setCustomParameters({
-  prompt: 'select_account',
-});
+function buildGoogleProvider(forceConsent = false): GoogleAuthProvider {
+  const provider = new GoogleAuthProvider();
+  SCOPES.forEach((scope) => provider.addScope(scope));
+  provider.setCustomParameters({
+    prompt: forceConsent ? 'consent select_account' : 'select_account',
+    include_granted_scopes: 'true',
+  });
+  return provider;
+}
 
 // Flag to indicate if we are in the middle of a sign-in flow.
 let isSigningIn = false;
@@ -193,7 +198,9 @@ export const initGoogleAuth = (
   });
 };
 
-export const googleSignIn = async (): Promise<{
+export const googleSignIn = async (options?: {
+  forceConsent?: boolean;
+}): Promise<{
   user: User;
   accessToken: string;
 } | null> => {
@@ -206,7 +213,9 @@ export const googleSignIn = async (): Promise<{
   inFlightSignIn = (async () => {
     try {
       isSigningIn = true;
-      const result = await signInWithPopup(auth, provider);
+      clearDrivePhotoFolderCache();
+      const authProvider = buildGoogleProvider(Boolean(options?.forceConsent));
+      const result = await signInWithPopup(auth, authProvider);
       const credential = GoogleAuthProvider.credentialFromResult(result);
       if (!credential?.accessToken) {
         throw new Error('Gagal mendapatkan token akses Google Workspace.');
@@ -225,15 +234,38 @@ export const googleSignIn = async (): Promise<{
   return inFlightSignIn;
 };
 
+export const hasDriveFileScope = async (accessToken: string): Promise<boolean> => {
+  if (!accessToken) return false;
+  try {
+    const res = await fetch(
+      `https://oauth2.googleapis.com/tokeninfo?access_token=${encodeURIComponent(accessToken)}`,
+      { cache: 'no-store' }
+    );
+    if (!res.ok) {
+      return res.status !== 400 && res.status !== 401;
+    }
+    const data = await res.json().catch(() => ({}));
+    const scopeStr = String(data?.scope || '');
+    return (
+      scopeStr.includes('https://www.googleapis.com/auth/drive.file') ||
+      scopeStr.includes('https://www.googleapis.com/auth/drive')
+    );
+  } catch {
+    return true;
+  }
+};
+
 export const getGoogleAccessToken = (): string | null => {
   return cachedAccessToken;
 };
 
 export const clearCachedGoogleToken = () => {
   cachedAccessToken = null;
+  clearDrivePhotoFolderCache();
 };
 
 export const googleLogout = async () => {
   await auth.signOut();
   cachedAccessToken = null;
+  clearDrivePhotoFolderCache();
 };

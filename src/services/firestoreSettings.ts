@@ -13,7 +13,8 @@ import { auth, db } from './googleAuth';
 import { SheetConnectionConfig } from './googleSheetsApi';
 
 export const PRIMARY_SHEET_DOC_PATH = 'appSettings/primarySheet';
-export const BOOTSTRAPPED_ADMIN_EMAIL = 'waneka81@gmail.com';
+export const BOOTSTRAPPED_ADMIN_EMAIL = 'damtracking@gmail.com';
+export const BOOTSTRAPPED_ADMIN_EMAILS = ['damtracking@gmail.com', 'waneka81@gmail.com'];
 
 export enum OperationType {
   CREATE = 'create',
@@ -97,6 +98,13 @@ function sanitizeConfigForBlueprint(config: SheetConnectionConfig, uid: string) 
     throw new Error('Tab Jadwal Pengiriman wajib dipilih.');
   }
 
+  const rawWebAppUrl = (config.photoUploadWebAppUrl || '').trim().slice(0, 500);
+  if (rawWebAppUrl && !/^https:\/\/script\.google\.com\/.+$/i.test(rawWebAppUrl)) {
+    throw new Error(
+      'URL Google Apps Script tidak valid. Harus diawali https://script.google.com/...'
+    );
+  }
+
   return {
     spreadsheetId,
     spreadsheetTitle,
@@ -105,6 +113,7 @@ function sanitizeConfigForBlueprint(config: SheetConnectionConfig, uid: string) 
     unitSheet: (config.unitSheet || '').trim().slice(0, 120),
     logSheet: (config.logSheet || '').trim().slice(0, 120),
     driverSheet: (config.driverSheet || '').trim().slice(0, 120),
+    photoUploadWebAppUrl: rawWebAppUrl,
     updatedByUid: uid,
   };
 }
@@ -118,12 +127,15 @@ function mapDocToSheetConfig(data: Record<string, any>): SheetConnectionConfig {
     unitSheet: String(data.unitSheet || ''),
     logSheet: String(data.logSheet || ''),
     driverSheet: data.driverSheet ? String(data.driverSheet) : undefined,
+    photoUploadWebAppUrl: data.photoUploadWebAppUrl
+      ? String(data.photoUploadWebAppUrl)
+      : undefined,
   };
 }
 
 export async function checkIsFirestoreAdmin(user: User | null): Promise<boolean> {
   if (!user || !user.emailVerified) return false;
-  if (user.email?.toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL) {
+  if (user.email && BOOTSTRAPPED_ADMIN_EMAILS.includes(user.email.toLowerCase())) {
     return true;
   }
   try {
